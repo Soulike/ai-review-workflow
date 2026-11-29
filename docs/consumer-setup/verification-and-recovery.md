@@ -23,8 +23,8 @@ setup, before making the gate required:
    to confirm the caller's event policy allows execution and the default-policy
    warning is gone.
 2. Confirm a `github-actions[bot]` comment review identifies the reviewed head,
-   model, deduplicated finding counts (`Findings:`), and specialist
-   participation (`Specialists:`; see
+   model, deduplicated finding summary (`Findings:`), and specialist coverage
+   (in the collapsible `<details>` table or fast-path/fallback indicator; see
    [review output and specialist accounting](specialist-reviewers.md#review-output-and-specialist-accounting)).
    With successful execution and publication, an `approved` verdict passes the
    gate; `needs-change` fails it. High or medium findings require changes. The

@@ -64,18 +64,19 @@ owning or replacing the workflow's execution, safety, publication, or verdict
 contract.
 
 The shared
-[review instructions](../../.github/workflows/shared/review-prompt.md#review-body)
+[review instructions](../../.github/workflows/shared/review-prompt.md#review-style-and-layout)
 keep inline comments and the consolidated review body in a single, coherent
-reviewer voice without per-comment specialist attribution tags. The review body
-leads with the AI review's conclusion, followed by a brief explanation of the
-final understood objective and whether its **change rationale** and
-implementation are supported, any body-only findings, and three compact footer
-metadata lines (`Model:` / `Commit:`, deduplicated `Findings:`, and
-`Specialists:`). See
+reviewer voice without per-comment specialist attribution tags. Each review
+body starts with a verdict-specific heading, followed by a concise colleague-style
+summary of the **change rationale** and implementation (plus clear pointers or
+callouts for blockers or suggestions), any structured body-only findings, a
+compact footer summary line (reviewed commit, model, non-zero deduplicated
+finding summary or `none`, and human-approval reminder), and a collapsible
+`<details>` coverage table when specialists ran. See
 [review output and specialist accounting](specialist-reviewers.md#review-output-and-specialist-accounting)
-for the footer format and specialist counting rules. Summaries use the main
-language of the PR description, with English as the fallback; wording varies
-with the change.
+for the footer format and specialist counting rules. Summaries and inline
+comments use the main language of the PR description, with English as the
+fallback; wording varies with the change.
 
 For how the **main reviewer** dispatches and verifies specialists, the nine
 built-in specialists, and `reviewers-path` / `disabled-reviewers` rules, see the

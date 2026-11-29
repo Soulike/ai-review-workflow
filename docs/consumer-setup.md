@@ -24,7 +24,7 @@ you need:
    allowlist.
 3. **[Specialist reviewers](consumer-setup/specialist-reviewers.md)** — How the
    **main reviewer** dispatches, verifies, falls back, and reports **specialist
-   reviewers** (`Specialists:` footer accounting), the nine built-in
+   reviewers** (coverage table and footer accounting), the nine built-in
    specialists, adding or overriding `<id>.agent.md` profiles with
    `reviewers-path`, and disabling built-ins with `disabled-reviewers`.
 4. **[Verify, require the gate, and recover](consumer-setup/verification-and-recovery.md)** —

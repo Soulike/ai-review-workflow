@@ -56,28 +56,32 @@ three phases:
 ### Review output and specialist accounting
 
 The shared
-[review instructions](../../.github/workflows/shared/review-prompt.md#review-body)
+[review instructions](../../.github/workflows/shared/review-prompt.md#review-style-and-layout)
 keep inline comments and the consolidated review body in a single, coherent
-reviewer voice without per-comment specialist attribution tags. The review body
-finishes with three compact footer lines:
+reviewer voice without per-comment specialist attribution tags. Each review
+body finishes with a horizontal rule, a compact visible metadata line, and (when
+specialists ran) a collapsible coverage block:
 
-- `Model: <model> · Commit: [<short_sha>](<commit_url>)` — the model identifier
-  and linked reviewed-head commit.
-- `Findings: high N · medium N · low N · nit N` — deduplicated published finding
-  counts across all severity levels, including zeros.
-- `Specialists:` — compact participation summary in one of three forms:
-  - Dispatched specialists listed as `<id> (reported → adopted)` joined by `·`
-    (for example,
-    `Specialists: correctness-and-design (3 → 2) · security (1 → 1)`).
-  - `Specialists: none (trivial change)` on the trivial-change fast path.
-  - `Specialists: none (fallback to main reviewer)` on the zero-match fallback
-    path.
+- **Footer summary line (`<sub>`):** Always visible, showing the linked
+  reviewed-head commit (`<short_sha>`), model identifier, deduplicated
+  **Findings** summary (listing only non-zero severity counts, or `none`), a
+  human-approval reminder, and—when specialists did not run—the dispatch path:
+  - `⚡ Specialists: none (trivial change)` on the trivial-change fast path.
+  - `🧭 Specialists: none (fallback to main reviewer)` on the zero-match
+    fallback path.
+- **Collapsible coverage table (`<details>`):** Included when one or more
+  specialists ran across any wave, with a summary such as
+  `🔎 Coverage: N specialists ran (M adopted)` containing:
+  - The full deduplicated breakdown
+    (`Deduplicated findings: high N · medium N · low N · nit N`).
+  - A Markdown table (`Specialist | Reported | Adopted`) sorted with non-zero
+    counts first and then alphabetically by specialist ID.
 
 When multiple specialists independently report the same verified defect and the
 **main reviewer** deduplicates it into one published finding, the defect counts
-as `adopted` for each discovering specialist while the overall `Findings:`
-totals remain deduplicated. Rejected false-positive details stay in Actions
-logs rather than the PR review body.
+as `Adopted` for each discovering specialist while the overall deduplicated
+totals count it once. Rejected false-positive details stay in Actions logs
+rather than the PR review body.
 
 ## Built-in specialists
 
@@ -227,4 +231,4 @@ Setup fails closed on invalid `disabled-reviewers` values:
   when `reviewers-path` supplies at least one custom (non-built-in) specialist.
   Disabling `correctness-and-design` may leave a non-trivial pull request
   matching zero enabled specialists, triggering the explicit **main reviewer**
-  fallback (`Specialists: none (fallback to main reviewer)`).
+  fallback (`🧭 Specialists: none (fallback to main reviewer)`).
