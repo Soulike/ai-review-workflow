@@ -49,19 +49,3 @@ safe to evolve across versions.
 - Separate contract defects from prose staleness in guides (note missing
   documentation updates as an **out-of-scope lead** when documentation is not
   the primary contract).
-
-## Supplemental review criteria
-
-Consult these installed Skills as read-only review criteria when their domain
-applies; never run interactive or mutating Skill workflows:
-
-- `handbook-software-engineering`: interface boundaries, semantic changes,
-  and contract ownership.
-- `handbook-agents`: AI agent architectures, LLM tool calling, and MCP server
-  contracts.
-- `handbook-nodejs`: Node.js package exports, module resolution, and CLI/env
-  conventions.
-- `handbook-javascript-typescript`: public TypeScript types, strictness, and
-  runtime-vs.-type contract alignment.
-- `domain-modeling`: canonical domain terminology (`GLOSSARY.md`) and ADR
-  alignment across public interfaces.

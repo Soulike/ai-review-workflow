@@ -51,17 +51,3 @@ dependencies cannot bypass security controls or expose sensitive data.
 - Do not report hypothetical vulnerabilities without a reachable entry point
   or concrete weakness; report non-security CI plumbing or logic defects as an
   **out-of-scope lead** instead.
-
-## Supplemental review criteria
-
-Consult these installed Skills as read-only review criteria when their domain
-applies; never run interactive or mutating Skill workflows:
-
-- `workflow-review-security`: security reviews, trust-boundary failures, and
-  remediation validation.
-- `workflow-remediate-npm-security`: npm dependency-graph advisories and
-  lockfile/supply-chain remediations.
-- `handbook-filesystems`: path containment, symlink resolution, permissions,
-  and filesystem race hazards.
-- `modern-web-guidance`: browser security, HTML sanitization, CSP, and
-  passkeys when reviewing Web code.

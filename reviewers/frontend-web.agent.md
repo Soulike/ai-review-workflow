@@ -53,17 +53,3 @@ predictably, and avoids lifecycle or performance defects.
 - Keep findings focused on Web implementation mechanics; route human
   interaction flow, copy, and WCAG journey issues or XSS/CSP concerns as an
   **out-of-scope lead**.
-
-## Supplemental review criteria
-
-Consult these installed Skills as read-only review criteria when their domain
-applies; never run interactive or mutating Skill workflows:
-
-- `handbook-frontend-dev`: frontend web architecture, UI frameworks, and
-  client-side components and Hooks.
-- `modern-web-guidance`: current HTML, CSS, DOM, forms, CWV, view
-  transitions, anchor positioning, container queries, and web platform APIs.
-- `chrome-extensions`: Chrome Extensions Manifest V3 architecture, service
-  workers, content scripts, and `chrome.*` APIs.
-- `handbook-javascript-typescript`: client-side JavaScript and TypeScript
-  correctness.

@@ -52,15 +52,3 @@ determinism, and safe reruns.
 - Route untrusted-input exploitation, secret exfiltration, or dependency
   vulnerability threat analysis as an **out-of-scope lead** when deeper
   security review is warranted.
-
-## Supplemental review criteria
-
-Consult these installed Skills as read-only review criteria when their domain
-applies; never run interactive or mutating Skill workflows:
-
-- `handbook-automation`: CI/CD, GitHub Actions, `gh-aw`, scheduled jobs, and
-  multi-step automated workflow integrity.
-- `handbook-filesystems`: workspace layout, checkout paths, staging cleanup,
-  and path resolution across host and container mounts.
-- `handbook-nodejs`: Node.js runtime execution, package scripts, and
-  dependency-free script constraints in CI steps.
