@@ -49,8 +49,10 @@ error behavior, or schemas:
 ## Call the workflow
 
 Invoke `Soulike/ai-review-workflow/.github/workflows/ai-review.yml@main` from a
-job's `uses:` under `.github/workflows/` (such as `review-pr.yml`) once per
-workflow run (repeated or matrix calls collide on artifact names):
+job's `uses:` under `.github/workflows/` (such as `review-pr.yml`; avoid
+`review-deepseek-web-mcp.lock.yml` and `review-tavily-mcp.lock.yml`, which
+collide with compiled engine lockfile checks) once per workflow run (repeated or
+matrix calls collide on artifact names):
 
 - Trigger only on `pull_request_target` (other events fail setup).
 - Grant every permission in the example below (mirroring
@@ -120,8 +122,8 @@ and `network_allowed`, using literals or `vars.*`):
   same-ID overrides → `disabled-reviewers` removals (at least one specialist
   must remain enabled; disabling `correctness-and-design` risks zero-match
   fallback to the **main reviewer**). Only `*.agent.md` files under
-  `reviewers-path` are loaded (`.github/agents` and `.claude/agents` are
-  ignored). Each profile allows only `description` (used for semantic dispatch)
+  `reviewers-path` are loaded (`.github/agents` and `.claude/agents` are not
+  auto-discovered). Each profile allows only `description` (used for semantic dispatch)
   and optional matching `name`; `model`, `mcp-servers`, `tools`, or extra keys
   fail setup (specialists inherit the run's model and tools). Accounting tracks
   per-specialist `reported`/`adopted` counts alongside deduplicated totals, and
