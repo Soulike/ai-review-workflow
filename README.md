@@ -11,7 +11,7 @@ review and **review verdict**. Consumers supply configuration, an optional
 **repository review prompt**, and optional custom or disabled specialists without
 installing or maintaining the implementation.
 
-- [Set up a consumer repository, including its Actions policy](docs/consumer-setup.md)
+- [Set up and configure a consumer repository, including its Actions policy, specialists, and recovery](docs/consumer-setup.md)
 - [Contribute to the workflow](CONTRIBUTING.md)
 - [Domain language](GLOSSARY.md) and [architectural decisions](docs/adr/)
 
