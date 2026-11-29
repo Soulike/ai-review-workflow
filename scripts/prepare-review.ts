@@ -5,12 +5,10 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { readReviewTarget } from "./lib/review-target.ts";
 import { prepareReview } from "./lib/prepare-review.ts";
+import { DEFAULT_HOOK_SCRIPT_PATH } from "./lib/reviewers.ts";
 
 const DEFAULT_BUILTIN_REVIEWERS_DIR = fileURLToPath(
   new URL("../reviewers", import.meta.url),
-);
-const DEFAULT_HOOK_SCRIPT_PATH = fileURLToPath(
-  new URL("./specialist-guard-hook.ts", import.meta.url),
 );
 
 function resolveHomeDir(): string {
@@ -26,8 +24,6 @@ try {
       "builtin-reviewers-dir": { type: "string" },
       "staging-agents-dir": { type: "string" },
       "active-reviewers-manifest": { type: "string" },
-      "hook-config-path": { type: "string" },
-      "hook-script-path": { type: "string" },
       "review-prompt-output": { type: "string" },
     },
   });
@@ -58,15 +54,13 @@ try {
       activeReviewersManifestPath:
         values["active-reviewers-manifest"] ??
         "/tmp/gh-aw/active-reviewers.json",
-      hookConfigPath:
-        values["hook-config-path"] ??
-        path.join(
-          resolveHomeDir(),
-          ".copilot",
-          "hooks",
-          "ai-review-guardrails.json",
-        ),
-      hookScriptPath: values["hook-script-path"] ?? DEFAULT_HOOK_SCRIPT_PATH,
+      hookConfigPath: path.join(
+        resolveHomeDir(),
+        ".copilot",
+        "hooks",
+        "ai-review-guardrails.json",
+      ),
+      hookScriptPath: DEFAULT_HOOK_SCRIPT_PATH,
       ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
     },
   );

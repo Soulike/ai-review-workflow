@@ -19,6 +19,7 @@ import {
   parseSpecialistProfile,
   prepareSpecialists,
 } from "./reviewers.ts";
+import { parseYamlFrontmatterDocument } from "./yaml-frontmatter.ts";
 
 test("parses valid specialist profiles across supported YAML scalar forms", () => {
   const plain = parseSpecialistProfile(
@@ -311,6 +312,19 @@ test("rejects forbidden frontmatter keys, unsupported keys, malformed YAML, and 
   }
 });
 
+test("parseYamlFrontmatterDocument reports YAML frontmatter errors without specialist-profile wording", () => {
+  assert.throws(
+    () =>
+      parseYamlFrontmatterDocument('---\ndescription: "unclosed\n---\nBody.'),
+    (error: unknown) => {
+      assert(error instanceof Error);
+      assert.match(error.message, /YAML frontmatter/u);
+      assert.doesNotMatch(error.message, /specialist profile/iu);
+      return true;
+    },
+  );
+});
+
 test("enforces reviewers-path containment, symlink safety, directory shape, and readability", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "reviewers-path-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -489,7 +503,7 @@ test("validates disabled-reviewers and enforces a non-empty specialist pool", as
       hookConfigPath: path.join(stagingRoot, "hooks.json"),
     });
 
-  // Reject empty entries, duplicates, unknown built-ins, emptying pool, and contradictory disable+override
+  // Reject empty entries, duplicates, unknown built-ins, and emptying pool
   await assert.rejects(run("frontend-web,"), /empty specialist entries/u);
   await assert.rejects(run(",frontend-web"), /empty specialist entries/u);
   await assert.rejects(
@@ -504,10 +518,6 @@ test("validates disabled-reviewers and enforces a non-empty specialist pool", as
     run("correctness, frontend-web"),
     /At least one specialist reviewer must remain enabled/u,
   );
-  await assert.rejects(
-    run("frontend-web", "custom"),
-    /cannot be both overridden in reviewers-path and listed in disabled-reviewers/u,
-  );
 
   // Positive control: disabling one built-in leaves remaining built-in active
   const reduced = await run(" frontend-web ");
@@ -516,12 +526,31 @@ test("validates disabled-reviewers and enforces a non-empty specialist pool", as
     [{ id: "correctness", source: "builtin" }],
   );
 
-  // Disabling all built-ins is valid when consumer supplies at least one non-conflicting specialist
-  await rm(path.join(consumerRepo, "custom", "frontend-web.agent.md"));
+  // Disabling an overridden built-in removes it after applying overrides and additions
+  const disabledOverridden = await run("frontend-web", "custom");
+  assert.deepEqual(
+    disabledOverridden.activeReviewers.map((r) => ({
+      id: r.id,
+      source: r.source,
+    })),
+    [
+      { id: "correctness", source: "builtin" },
+      { id: "only-custom", source: "consumer" },
+    ],
+  );
+
+  // Disabling all built-ins succeeds when consumer also supplies a custom (non-built-in) specialist
   const customOnly = await run("correctness, frontend-web", "custom");
   assert.deepEqual(
     customOnly.activeReviewers.map((r) => ({ id: r.id, source: r.source })),
     [{ id: "only-custom", source: "consumer" }],
+  );
+
+  // Disabling all built-ins still fails closed when consumer directory only overrides disabled built-ins
+  await rm(path.join(consumerRepo, "custom", "only-custom.agent.md"));
+  await assert.rejects(
+    run("correctness, frontend-web", "custom"),
+    /At least one specialist reviewer must remain enabled/u,
   );
 });
 
@@ -700,7 +729,17 @@ test("merges overrides, stages isolated profiles with runtime preamble, writes h
   const hookConfig: unknown = JSON.parse(
     await readFile(hookConfigPath, "utf8"),
   );
-  const expectedBash = `"\${GH_AW_NODE_BIN:-node}" '${hookScriptPath.replaceAll("'", "'\\''")}' '${activeReviewersManifestPath.replaceAll("'", "'\\''")}'`;
+  const expectedHookScriptArg = path.join(
+    root,
+    "workflow'\\''s scripts",
+    "specialist-guard-hook.ts",
+  );
+  const expectedManifestArg = path.join(
+    root,
+    "dir with space and '\\''quote'\\''",
+    "active-reviewers.json",
+  );
+  const expectedBash = `"\${GH_AW_NODE_BIN:-node}" '${expectedHookScriptArg}' '${expectedManifestArg}'`;
   assert.deepEqual(hookConfig, {
     version: 1,
     hooks: {

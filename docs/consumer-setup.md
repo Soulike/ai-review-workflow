@@ -389,20 +389,24 @@ Pass a comma-separated list of built-in specialist identifiers in
 (for example, `frontend-web, ux-and-product-experience` for a headless backend
 service). Whitespace around entries is trimmed.
 
+Setup resolves the active specialist set by starting from the built-in
+specialists, applying same-name overrides and custom additions from
+`reviewers-path`, and then removing matching built-in IDs listed in
+`disabled-reviewers`. Because `disabled-reviewers` runs after overrides are
+applied, you can temporarily disable an overridden built-in specialist without
+deleting its override file.
+
 Setup fails closed on invalid `disabled-reviewers` values:
 
 - Empty entries (such as leading, trailing, or consecutive commas), duplicate
   identifiers, and unknown identifiers not present in the built-in pool fail
   setup.
-- A built-in specialist cannot be both overridden in `reviewers-path` and listed
-  in `disabled-reviewers`.
-- At least one specialist must remain enabled after combining built-ins,
-  consumer profiles from `reviewers-path`, and `disabled-reviewers`. Disabling
-  all nine built-ins is valid only when `reviewers-path` supplies at least one
-  non-conflicting custom specialist. Note that disabling
-  `correctness-and-design` may leave a non-trivial pull request matching zero
-  enabled specialists, triggering the explicit **main reviewer** fallback
-  (`Specialists: none (fallback to main reviewer)`).
+- At least one specialist must remain enabled after applying `reviewers-path`
+  and removing `disabled-reviewers`. Disabling all nine built-ins is valid only
+  when `reviewers-path` supplies at least one custom (non-built-in) specialist.
+  Note that disabling `correctness-and-design` may leave a non-trivial pull
+  request matching zero enabled specialists, triggering the explicit **main
+  reviewer** fallback (`Specialists: none (fallback to main reviewer)`).
 
 ### Extra network access
 

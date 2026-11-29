@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 
 import { loadSpecialistsFromDirectory } from "./reviewers.ts";
 
-const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const builtinReviewersDir = fileURLToPath(
   new URL("../../reviewers", import.meta.url),
 );
@@ -12,7 +11,7 @@ const builtinReviewersDir = fileURLToPath(
 test("built-in specialist reviewers satisfy the production specialist profile contract", async () => {
   const profiles = await loadSpecialistsFromDirectory(
     builtinReviewersDir,
-    repositoryRoot,
+    builtinReviewersDir,
     "built-in reviewers directory",
   );
 

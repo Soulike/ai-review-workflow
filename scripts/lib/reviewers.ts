@@ -10,7 +10,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isWithin } from "./review-settings.ts";
+import { isWithin, resolveContainedRelativePath } from "./review-settings.ts";
 import { parseYamlFrontmatterDocument } from "./yaml-frontmatter.ts";
 
 export type ParsedSpecialistProfile = {
@@ -41,6 +41,10 @@ export type StagedSpecialistsResult = {
   readonly hookConfigPath: string;
 };
 
+export const DEFAULT_HOOK_SCRIPT_PATH = fileURLToPath(
+  new URL("../specialist-guard-hook.ts", import.meta.url),
+);
+
 export const HOOK_TOOL_MATCHER = "safeoutputs[-/_].*|task";
 
 export const SPECIALIST_RUNTIME_PREAMBLE = [
@@ -60,8 +64,15 @@ const SPECIALIST_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const ALLOWED_FRONTMATTER_KEYS = new Set(["name", "description"]);
 const FORBIDDEN_FRONTMATTER_KEYS = new Set(["model", "mcp-servers", "tools"]);
 
-function formatProfileError(source: string, message: string): Error {
-  return new Error(`Invalid specialist profile "${source}": ${message}`);
+function formatProfileError(
+  source: string,
+  message: string,
+  cause?: unknown,
+): Error {
+  const formatted = `Invalid specialist profile "${source}": ${message}`;
+  return cause === undefined
+    ? new Error(formatted)
+    : new Error(formatted, { cause });
 }
 
 export function parseSpecialistProfile(
@@ -82,7 +93,15 @@ export function parseSpecialistProfile(
     );
   }
 
-  const { fields, body } = parseYamlFrontmatterDocument(rawContent, filename);
+  let parsedDocument;
+  try {
+    parsedDocument = parseYamlFrontmatterDocument(rawContent);
+  } catch (cause) {
+    const detail =
+      cause instanceof Error ? cause.message : "malformed YAML frontmatter.";
+    throw formatProfileError(filename, detail, cause);
+  }
+  const { fields, body } = parsedDocument;
 
   for (const key of fields.keys()) {
     if (FORBIDDEN_FRONTMATTER_KEYS.has(key)) {
@@ -132,22 +151,15 @@ export function parseSpecialistProfile(
   };
 }
 
-export async function loadSpecialistsFromDirectory(
-  directoryPath: string,
-  containmentRoot: string,
-  sourceLabel = "specialist reviewers directory",
+async function loadSpecialistsFromResolvedDirectory(
+  resolvedDir: string,
+  resolvedRoot: string,
+  sourceLabel: string,
 ): Promise<readonly ParsedSpecialistProfile[]> {
   const invalidDirectory = `${sourceLabel} must name a readable directory within the trusted root containing at least one valid *.agent.md file.`;
-  let root: string;
-  let resolvedDir: string;
   let entries: string[];
   try {
-    root = await realpath(containmentRoot);
-    resolvedDir = await realpath(directoryPath);
-    if (
-      !isWithin(root, resolvedDir) ||
-      !(await stat(resolvedDir)).isDirectory()
-    ) {
+    if (!(await stat(resolvedDir)).isDirectory()) {
       throw new Error(invalidDirectory);
     }
     entries = (await readdir(resolvedDir)).sort((a, b) => a.localeCompare(b));
@@ -172,7 +184,7 @@ export async function loadSpecialistsFromDirectory(
     let content: string;
     try {
       const resolvedEntry = await realpath(candidatePath);
-      if (!isWithin(root, resolvedEntry)) {
+      if (!isWithin(resolvedRoot, resolvedEntry)) {
         throw new Error(invalidDirectory);
       }
       const handle = await open(resolvedEntry, "r");
@@ -206,31 +218,47 @@ export async function loadSpecialistsFromDirectory(
   return profiles;
 }
 
+export async function loadSpecialistsFromDirectory(
+  directoryPath: string,
+  containmentRoot: string,
+  sourceLabel = "specialist reviewers directory",
+): Promise<readonly ParsedSpecialistProfile[]> {
+  const invalidDirectory = `${sourceLabel} must name a readable directory within the trusted root containing at least one valid *.agent.md file.`;
+  let root: string;
+  let resolvedDir: string;
+  try {
+    root = await realpath(containmentRoot);
+    resolvedDir =
+      directoryPath === containmentRoot ? root : await realpath(directoryPath);
+    if (!isWithin(root, resolvedDir)) {
+      throw new Error(invalidDirectory);
+    }
+  } catch (cause) {
+    throw new Error(invalidDirectory, { cause });
+  }
+  return loadSpecialistsFromResolvedDirectory(resolvedDir, root, sourceLabel);
+}
+
 async function loadConsumerSpecialists(
   repositoryRoot: string,
   reviewersPath: string,
 ): Promise<readonly ParsedSpecialistProfile[]> {
   const invalidPath =
     "reviewers-path must name a readable directory within the repository.";
-  if (path.isAbsolute(reviewersPath) || path.win32.isAbsolute(reviewersPath)) {
-    throw new Error(invalidPath);
-  }
-  let root: string;
-  let targetDir: string;
+  let resolved: { readonly root: string; readonly resolvedPath: string };
   try {
-    root = await realpath(repositoryRoot);
-    const candidate = path.resolve(root, reviewersPath);
-    if (!isWithin(root, candidate)) {
-      throw new Error(invalidPath);
-    }
-    targetDir = await realpath(candidate);
-    if (!isWithin(root, targetDir) || !(await stat(targetDir)).isDirectory()) {
-      throw new Error(invalidPath);
-    }
+    resolved = await resolveContainedRelativePath(
+      repositoryRoot,
+      reviewersPath,
+    );
   } catch (cause) {
     throw new Error(invalidPath, { cause });
   }
-  return loadSpecialistsFromDirectory(targetDir, root, "reviewers-path");
+  return loadSpecialistsFromResolvedDirectory(
+    resolved.resolvedPath,
+    resolved.root,
+    "reviewers-path",
+  );
 }
 
 function shellSingleQuote(value: string): string {
@@ -374,19 +402,9 @@ export async function prepareSpecialists(
     ? await loadConsumerSpecialists(repositoryRoot, reviewersPath)
     : [];
 
-  for (const consumerProfile of consumerProfiles) {
-    if (disabledIds.has(consumerProfile.id)) {
-      throw new Error(
-        `Specialist "${consumerProfile.id}" cannot be both overridden in reviewers-path and listed in disabled-reviewers.`,
-      );
-    }
-  }
-
   const effectiveMap = new Map<string, ResolvedSpecialistProfile>();
   for (const builtin of builtins) {
-    if (!disabledIds.has(builtin.id)) {
-      effectiveMap.set(builtin.id, { ...builtin, source: "builtin" });
-    }
+    effectiveMap.set(builtin.id, { ...builtin, source: "builtin" });
   }
   for (const consumerProfile of consumerProfiles) {
     const isOverride = builtinMap.has(consumerProfile.id);
@@ -394,6 +412,9 @@ export async function prepareSpecialists(
       ...consumerProfile,
       source: isOverride ? "consumer-override" : "consumer",
     });
+  }
+  for (const disabledId of disabledIds) {
+    effectiveMap.delete(disabledId);
   }
 
   if (effectiveMap.size === 0) {
@@ -415,8 +436,7 @@ export async function prepareSpecialists(
       : [];
 
   const resolvedHookScriptPath = path.resolve(
-    options.hookScriptPath ??
-      fileURLToPath(new URL("../specialist-guard-hook.ts", import.meta.url)),
+    options.hookScriptPath ?? DEFAULT_HOOK_SCRIPT_PATH,
   );
   const resolvedManifestPath = path.resolve(
     options.activeReviewersManifestPath,
