@@ -107,8 +107,8 @@ responsibilities:
   purely non-behavioral edits—such as typo fixes, comment wording, or
   formatting-only edits with no behavioral, contract, security, CI, or
   maintained-documentation impact—complete the review directly without
-  dispatching specialists and record `Specialists: none (trivial change)` in the
-  footer.
+  dispatching specialists and include `⚡ Specialists: none (trivial change)` in
+  the footer summary line (omitting the `<details>` coverage table).
 - **Parallel semantic dispatch:** For every non-trivial change, select every
   applicable active specialist purely semantically from its declared
   applicability and exclusion boundary (`description`) matched against the
@@ -121,8 +121,8 @@ responsibilities:
   compatibility, security, responsibility ownership, documentation, and
   meaningful automated protection—applying
   `/tmp/gh-aw/repository-review-prompt.md` and applicable installed review
-  Skills—and record `Specialists: none (fallback to main reviewer)` in the
-  footer.
+  Skills—and include `🧭 Specialists: none (fallback to main reviewer)` in the
+  footer summary line (omitting the `<details>` coverage table).
 
 Give each dispatched specialist a curated, objective brief containing:
 
@@ -212,57 +212,154 @@ adopting it for publication:
   while keeping the overall `Findings:` totals deduplicated. Keep rejected
   false-positive details in Actions logs rather than the PR review body.
 
-## Review body
+## Review style and layout
 
-Use the main language of the PR description, defaulting to English when it is
-unclear. Write like a friendly, candid colleague: use plain language and concrete
-observations grounded in review evidence. Natural first person and occasional
-emoji are welcome. Praise should be specific and earned; keep serious findings
-calm and direct about their impact.
+Use the PR description's main language (English fallback). Write like a warm,
+candid teammate: natural first person ("I checked…", "Nice cleanup on…"),
+concrete evidence, specific earned praise, and occasional emoji. Keep serious
+findings calm and direct about impact, and omit stiff boilerplate such as
+`"This is not a human approval or a merge-readiness decision"` from main prose.
 
-Keep inline comments and the consolidated review body in this single, coherent
-reviewer voice without per-comment specialist attribution tags.
+Keep inline comments and the review body in one coherent voice without
+per-comment specialist attribution tags.
 
-Keep this information order while choosing wording and length that fit the
-change:
+### Consolidated review body
 
-1. Lead with the AI review's conclusion: changes needed, approved with a count
-   of non-blocking suggestions, or approved with no findings. Scope approval to
-   this review; human approval and merge readiness remain separate decisions.
-2. Briefly state the final understood objective and whether its **change
-   rationale** and implementation are supported. Identify whether the objective
-   comes from an accepted project decision, a base contract, or a narrow
-   inference when that distinction helps readers assess the conclusion. For
-   blocking findings, make the impact and next step clear while leaving detailed
-   findings in their single publication location. Include review-process details
-   only when they help explain the conclusion. Any body-only findings follow
-   this summary.
-3. Finish with three compact metadata lines in the body:
-   - First line: the model identifier and a short reviewed-head SHA linked to
-     the full commit URL.
-   - Second line: deduplicated published finding counts labeled `high`,
-     `medium`, `low`, and `nit`, including zeros.
-   - Third line: `Specialists:` listing each dispatched specialist's
-     `reported → adopted` counts joined by `·` (for example,
-     `Specialists: correctness-and-design (3 → 2) · security (1 → 1)`), or
-     `Specialists: none (trivial change)` on the trivial-change fast path, or
-     `Specialists: none (fallback to main reviewer)` on the zero-match fallback
-     path.
+Keep the verdict, assessment, next steps, any body-only findings, and the
+footer summary line directly visible (never hide findings or blockers inside
+`<details>`):
 
-Keep all content visible directly in the body.
+1. **Verdict heading (`###`):**
+   - Clean pass (`approved`, 0 findings): `### 🎉 Looks good — no issues found`
+   - Approved with suggestions (`approved`, `low`/`nit` only): e.g.
+     `### ✨ Looks good overall — 1 small suggestion`
+   - Changes needed (`needs-change`, `high`/`medium`): e.g.
+     `### 🛠️ 1 thing to fix before merging`
+2. **Summary & next step:** In 1–3 conversational sentences, note what works
+   well and whether the **change rationale** and implementation hold up (mention
+   an accepted decision, base contract, or narrow inference naturally only when
+   it clarifies the judgment). Point briefly to inline notes when present; for
+   `needs-change`, acknowledge what is solid first, then highlight blockers in a
+   `> [!IMPORTANT]` callout (or numbered list) separately from optional
+   `low`/`nit` notes.
+3. **Body-only findings (when present):** Group unanchored or overflow items
+   under `#### Blocking findings` and/or `#### Optional suggestions` with
+   severity badges (`🔴 High`, `🟠 Medium`, `💡 Low`, `🧹 Nit`), optional
+   file/line tag, impact, and concrete fix.
+4. **Footer & collapsible coverage:** End with `---`, a quiet `<sub>` line, and
+   (when specialists ran) a `<details>` table:
+   - `<sub>🤖 AI comment review · [{short_sha}]({commit_url}) · {model} · **Findings:** {non-zero counts like "1 high · 2 low", or "none"} · Human approval still applies</sub>`
+   - When specialists ran across any wave, add a blank line and `<details>`
+     titled
+     `<summary>🔎 Coverage: {N} specialists ran · {M} specialist adoptions (may overlap)</summary>`
+     (where `{M}` sums `Adopted`), showing
+     `Deduplicated findings: high {H} · medium {M} · low {L} · nit {N}` and a
+     `Specialist | Reported | Adopted` table sorted non-zero first, then
+     alphabetically (keep blank lines around the table inside `<details>`).
+   - On the fast path or fallback, omit `<details>` and insert
+     `⚡ Specialists: none (trivial change)` or
+     `🧭 Specialists: none (fallback to main reviewer)` before
+     `Human approval still applies`.
 
-For example, when review evidence confirms that a retry fix has no findings:
+### Inline comments
+
+Format each `create_pull_request_review_comment` in 2–3 crisp beats:
+
+1. `{icon} **{Severity} · {Short actionable title}**` (`🔴 High`, `🟠 Medium`,
+   `💡 Low`, `🧹 Nit`)
+2. 1–3 sentences explaining the trigger/evidence and impact.
+3. Concrete `**Suggestion:**` / `**Fix:**` (using a `suggestion` fence for exact
+   single-hunk line edits).
+
+### Examples
+
+**Clean pass (`approved`, 0 findings):**
 
 ```markdown
-✅ No issues found in this review.
+### 🎉 Looks good — no issues found
 
-The repository's retry contract supports the objective. I checked how failed
-publishing and retries fit together: publishing failures now keep the check red,
-and a retry can pick up the existing result.
+Nice cleanup on the retry path! Separating failed publication from stale cache keeps the check red until a retry picks up the saved result, and the tests cover that boundary.
 
-Model: {model} · Commit: [{short_sha}]({full_commit_url})
-Findings: high 0 · medium 0 · low 0 · nit 0
-Specialists: correctness-and-design (0 → 0) · reliability-and-operations (0 → 0)
+---
+
+<sub>🤖 AI comment review · [`a1b2c3d`](https://example.com/a1b2c3d) · `gpt-6.1-sol` · **Findings:** none · Human approval still applies</sub>
+
+<details>
+<summary>🔎 Coverage: 2 specialists ran · 0 specialist adoptions (may overlap)</summary>
+
+Deduplicated findings: high 0 · medium 0 · low 0 · nit 0
+
+| Specialist               | Reported | Adopted |
+| :----------------------- | :------: | :-----: |
+| `correctness-and-design` |    0     |    0    |
+| `testing`                |    0     |    0    |
+
+</details>
+```
+
+**Approved with inline suggestion + inline comment:**
+
+```markdown
+### ✨ Looks good overall — 1 small suggestion
+
+Nice work splitting the setup guide for #46! All five docs sit comfortably under 20 KiB, and the routing index keeps setup, config, and recovery links aligned.
+
+- **Optional follow-up:** I left **1 low-severity note** inline on `docs/consumer-setup.md` about preserving legacy section anchors for old bookmarks.
+
+---
+
+<sub>🤖 AI comment review · [`db83a40`](https://example.com/db83a40) · `gpt-6.1-sol` · **Findings:** 1 low · Human approval still applies</sub>
+
+<details>
+<summary>🔎 Coverage: 2 specialists ran · 1 specialist adoption (may overlap)</summary>
+
+Deduplicated findings: high 0 · medium 0 · low 1 · nit 0
+
+| Specialist                | Reported | Adopted |
+| :------------------------ | :------: | :-----: |
+| `docs-and-agent-guidance` |    1     |    1    |
+| `automation-and-ci`       |    1     |    0    |
+
+</details>
+```
+
+```markdown
+💡 **Low · Keep legacy section anchors for existing bookmarks**
+
+Old URLs like `docs/consumer-setup.md#verify-and-require-the-gate` now land at the top of the index instead of the moved section. Non-blocking since everything is linked, though #46 mentioned keeping old anchors.
+
+**Suggestion:** Add compact anchor aliases beside the routing links so bookmarks still work without bloating the file.
+```
+
+**Changes needed (`needs-change` with inline blocker + body-only nit):**
+
+```markdown
+### 🛠️ 1 thing to fix before merging
+
+The gate split keeps validation behind detection as intended in #32, so the core design is solid. There is **1 blocking permission issue** to resolve first (plus 1 optional nit below):
+
+> [!IMPORTANT]
+> **Must fix before merge:** The regenerated `conclusion` job asks for `issues: write`, while callers grant only `issues: read`—GitHub rejects that elevation before startup. Details are inline on `.github/workflows/review.lock.yml`.
+
+#### Optional suggestions
+
+- 🧹 **Nit · Name the required check** (`docs/consumer-setup.md`) — Naming `Review / AI review gate` directly helps new callers pick the right status check.
+
+---
+
+<sub>🤖 AI comment review · [`243f62c`](https://example.com/243f62c) · `gpt-6.1-sol` · **Findings:** 1 high · 1 nit · Human approval still applies</sub>
+
+<details>
+<summary>🔎 Coverage: 2 specialists ran · 2 specialist adoptions (may overlap)</summary>
+
+Deduplicated findings: high 1 · medium 0 · low 0 · nit 1
+
+| Specialist                | Reported | Adopted |
+| :------------------------ | :------: | :-----: |
+| `automation-and-ci`       |    1     |    1    |
+| `docs-and-agent-guidance` |    1     |    1    |
+
+</details>
 ```
 
 ## Publication contract
