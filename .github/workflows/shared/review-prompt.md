@@ -250,9 +250,11 @@ footer summary line directly visible (never hide findings or blockers inside
    (when specialists ran) a `<details>` table:
    - `<sub>🤖 AI comment review · [{short_sha}]({commit_url}) · {model} · **Findings:** {non-zero counts like "1 high · 2 low", or "none"} · Human approval still applies</sub>`
    - When specialists ran across any wave, add a blank line and `<details>`
-     titled `<summary>🔎 Coverage: {N} specialists ran ({M} adopted)</summary>`
-     with `Deduplicated findings: high {H} · medium {M} · low {L} · nit {N}`
-     and a `Specialist | Reported | Adopted` table sorted non-zero first, then
+     titled
+     `<summary>🔎 Coverage: {N} specialists ran · {M} specialist adoptions (may overlap)</summary>`
+     (where `{M}` sums `Adopted`), showing
+     `Deduplicated findings: high {H} · medium {M} · low {L} · nit {N}` and a
+     `Specialist | Reported | Adopted` table sorted non-zero first, then
      alphabetically (keep blank lines around the table inside `<details>`).
    - On the fast path or fallback, omit `<details>` and insert
      `⚡ Specialists: none (trivial change)` or
@@ -283,7 +285,7 @@ Nice cleanup on the retry path! Separating failed publication from stale cache k
 <sub>🤖 AI comment review · [`a1b2c3d`](https://example.com/a1b2c3d) · `gpt-6.1-sol` · **Findings:** none · Human approval still applies</sub>
 
 <details>
-<summary>🔎 Coverage: 2 specialists ran (0 adopted)</summary>
+<summary>🔎 Coverage: 2 specialists ran · 0 specialist adoptions (may overlap)</summary>
 
 Deduplicated findings: high 0 · medium 0 · low 0 · nit 0
 
@@ -309,7 +311,7 @@ Nice work splitting the setup guide for #46! All five docs sit comfortably under
 <sub>🤖 AI comment review · [`db83a40`](https://example.com/db83a40) · `gpt-6.1-sol` · **Findings:** 1 low · Human approval still applies</sub>
 
 <details>
-<summary>🔎 Coverage: 2 specialists ran (1 adopted)</summary>
+<summary>🔎 Coverage: 2 specialists ran · 1 specialist adoption (may overlap)</summary>
 
 Deduplicated findings: high 0 · medium 0 · low 1 · nit 0
 
@@ -348,7 +350,7 @@ The gate split keeps validation behind detection as intended in #32, so the core
 <sub>🤖 AI comment review · [`243f62c`](https://example.com/243f62c) · `gpt-6.1-sol` · **Findings:** 1 high · 1 nit · Human approval still applies</sub>
 
 <details>
-<summary>🔎 Coverage: 2 specialists ran (2 adopted)</summary>
+<summary>🔎 Coverage: 2 specialists ran · 2 specialist adoptions (may overlap)</summary>
 
 Deduplicated findings: high 1 · medium 0 · low 0 · nit 1
 
