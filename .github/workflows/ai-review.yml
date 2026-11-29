@@ -8,6 +8,16 @@ on:
         type: string
         required: false
         default: ""
+      reviewers-path:
+        description: Optional repository-relative directory of specialist reviewer profiles from the exact event base.
+        type: string
+        required: false
+        default: ""
+      disabled-reviewers:
+        description: Optional comma-separated list of built-in specialist reviewer identifiers to disable.
+        type: string
+        required: false
+        default: ""
       model:
         description: Copilot model selection.
         type: string
@@ -72,6 +82,8 @@ jobs:
     uses: ./.github/workflows/review-deepseek-web-mcp.lock.yml
     with:
       review-prompt-path: ${{ inputs.review-prompt-path }}
+      reviewers-path: ${{ inputs.reviewers-path }}
+      disabled-reviewers: ${{ inputs.disabled-reviewers }}
       model: ${{ inputs.model }}
       reasoning-effort: ${{ inputs.reasoning-effort }}
       network_allowed: ${{ inputs.network_allowed }}
@@ -96,6 +108,8 @@ jobs:
     uses: ./.github/workflows/review-tavily-mcp.lock.yml
     with:
       review-prompt-path: ${{ inputs.review-prompt-path }}
+      reviewers-path: ${{ inputs.reviewers-path }}
+      disabled-reviewers: ${{ inputs.disabled-reviewers }}
       model: ${{ inputs.model }}
       reasoning-effort: ${{ inputs.reasoning-effort }}
       network_allowed: ${{ inputs.network_allowed }}

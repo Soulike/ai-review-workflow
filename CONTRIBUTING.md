@@ -61,8 +61,12 @@ This repository ships a reusable workflow, not a published JavaScript library.
   review-pr.yml                    This repository's caller of the public interface
   ci.yml                           Candidate-code validation
   review.test.ts                   Executable workflow gate, consistency, and installer/launcher tests
+reviewers/                         Built-in orthogonal specialist reviewer profiles (*.agent.md)
 scripts/                           Commands launched by workflows or package.json
-  lib/                             Internal modules imported by those commands
+  prepare-review.ts                Verifies base/head revisions and stages prompt, specialists, and hook
+  specialist-guard-hook.ts         Executable Copilot CLI preToolUse guardrail hook for subagents
+  lib/                             Internal modules imported by those commands (including reviewers.ts,
+                                   specialist-guard.ts, and builtin-reviewers.test.ts)
 docs/                              Consumer setup, repository conventions, and decisions
 package.json                       Shared local/CI command entrypoints
 ```
@@ -70,9 +74,37 @@ package.json                       Shared local/CI command entrypoints
 Keep executable entrypoints at the top of `scripts/` and the modules they import
 in `scripts/lib/`. Entrypoints connect a task to command-line arguments,
 environment variables, workflow outputs, diagnostics, and exit status. Internal
-modules own behavior such as input validation, Git preparation, and structured
-results. Both support the review runtime and development tooling; internal
-modules may also perform I/O.
+modules own behavior such as input validation, Git preparation, specialist
+staging, hook policy evaluation, and structured results.
+Both support the review runtime and development tooling; internal modules may
+also perform I/O.
+
+Workflow runtime scripts fall into two dependency tiers based on where they run
+in GitHub Actions:
+
+- [`scripts/prepare-review.ts`](scripts/prepare-review.ts) and the `scripts/lib/`
+  modules it imports (such as
+  [`lib/reviewers.ts`](scripts/lib/reviewers.ts)) run in the `agent` job after
+  `pre-agent-steps` installs production `dependencies` (`vfile` and
+  `vfile-matter`) into `workflow/` via
+  `pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts`.
+  They may import declared production `dependencies` alongside Node built-ins
+  and local `scripts/` modules. Keep `dependencies` minimal and audited; never
+  import packages from `devDependencies` (which remain local/CI-only).
+- Scripts that run in jobs or hook contexts without that install step —
+  `scripts/select-search-mcp.ts`, `scripts/resolve-inputs.ts`,
+  `scripts/write-review-result.ts`, `scripts/review-gate.ts`,
+  `scripts/engine-gate.ts`, and `scripts/specialist-guard-hook.ts` — and every
+  module they import under `scripts/lib/` (including
+  [`lib/specialist-guard.ts`](scripts/lib/specialist-guard.ts)) execute directly
+  via Node type stripping without `pnpm install`. Keep them Node built-in and
+  local `scripts/` module only (no third-party packages from `dependencies` or
+  `devDependencies`). Keeping `specialist-guard-hook.ts` and
+  `lib/specialist-guard.ts` free of third-party imports also keeps the
+  `preToolUse` hook fast and self-contained inside the AWF container.
+
+Local/CI tooling (such as [`lint-workflows.ts`](scripts/lint-workflows.ts)) and
+`*.test.ts` files may import `devDependencies`.
 
 For example, [`write-review-result.ts`](scripts/write-review-result.ts) and
 [`review-gate.ts`](scripts/review-gate.ts) are commands that both import
@@ -136,6 +168,42 @@ When changing workflow setup, preserve these implementation constraints:
   `mcp.tavily.com`). Native `network.allowed-input` adds the `network_allowed`
   input; the public interface forwards it unchanged and gh-aw merges additions
   before starting the firewall.
+- Workflow runtime dependency installation and specialist staging run during
+  `pre-agent-steps`: right after checking out `workflow`, the job sets up pnpm
+  from `workflow/package.json` (`pnpm/action-setup@v6` with
+  `package_json_file: workflow/package.json`) and installs production
+  `dependencies` (`vfile` and `vfile-matter`) into `workflow/` via
+  `pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts`
+  (never installing consumer dependencies). `Prepare trusted review evidence`
+  then runs [`scripts/prepare-review.ts`](scripts/prepare-review.ts) and
+  [`scripts/lib/reviewers.ts`](scripts/lib/reviewers.ts) (parsing `.agent.md`
+  frontmatter with `vfile-matter`). Preparation loads built-in profiles from
+  `workflow/reviewers/`,
+  applies optional consumer overrides and additions from `reviewers-path` in the
+  exact `consumer` `base` checkout and `disabled-reviewers` exclusions, stages
+  the active set into `/tmp/gh-aw/.github/agents/` (emitting
+  `include-custom-instructions: true`, omitting `tools` so specialists inherit
+  all main-agent tools, and injecting `SPECIALIST_RUNTIME_PREAMBLE`), writes
+  `/tmp/gh-aw/active-reviewers.json` and the Copilot CLI hook config at
+  `$HOME/.copilot/hooks/ai-review-guardrails.json`, and clears unrelated
+  `.github/agents` and `.claude/agents` directories from `$GITHUB_WORKSPACE`
+  without modifying the `consumer` checkout.
+- **Prompt-and-hook synchronization invariant:** Whenever subagent tool or
+  delegation restrictions change, update `SPECIALIST_RUNTIME_PREAMBLE` and
+  `HOOK_TOOL_MATCHER` in [`scripts/lib/reviewers.ts`](scripts/lib/reviewers.ts)
+  together with [`scripts/lib/specialist-guard.ts`](scripts/lib/specialist-guard.ts)
+  and [`scripts/specialist-guard-hook.ts`](scripts/specialist-guard-hook.ts).
+  Copilot CLI evaluates `HOOK_TOOL_MATCHER` (`safeoutputs[-/_].*|task`) as a
+  full-string regex against the complete tool name, and the hook exits non-zero
+  (fail-closed) on malformed input or unreadable manifests.
+- Preserve the honest isolation boundary in
+  [ADR 0007](docs/adr/0007-retain-the-existing-agent-isolation-model.md) and
+  [ADR 0010](docs/adr/0010-use-main-and-specialist-reviewers.md): the
+  `preToolUse` hook enforces MCP tool boundaries (blocking `safeoutputs` calls
+  and recursive peer-specialist `task` dispatch for direct and nested
+  subagents), while non-invocation of shell-mounted MCP wrappers and
+  non-execution of candidate code remain instruction-level guardrails alongside
+  broad shell access for inspecting Git objects.
 
 For verdict and publication changes, preserve the
 [stateless structured-result contract](docs/adr/0008-use-stateless-structured-review-results.md).
@@ -195,10 +263,18 @@ commit them with the corresponding source before rerunning `pnpm check`.
 
 `pnpm test` discovers colocated tests in `scripts/` (including `lib/`) and
 `.github/workflows/`. Use module tests for owned decisions and `*-cli.test.ts`
-tests for process contracts and cross-module wiring. Each test should detect a
-distinct realistic fault. Keep independent expected results and a valid control
-alongside rejection cases; identify what protection remains before removing or
-consolidating a test.
+tests for process contracts and cross-module wiring—for example,
+[`scripts/lib/builtin-reviewers.test.ts`](scripts/lib/builtin-reviewers.test.ts)
+validates [`reviewers/`](reviewers/) through the production profile loader,
+[`scripts/lib/reviewers.test.ts`](scripts/lib/reviewers.test.ts) and
+[`scripts/lib/prepare-review.test.ts`](scripts/lib/prepare-review.test.ts) cover
+profile parsing, containment, staging, and `base`-only cross-repository
+isolation, and
+[`scripts/specialist-guard-hook-cli.test.ts`](scripts/specialist-guard-hook-cli.test.ts)
+exercises the executable `preToolUse` hook over stdin/stdout. Each test should
+detect a distinct realistic fault. Keep independent expected results and a valid
+control alongside rejection cases; identify what protection remains before
+removing or consolidating a test.
 
 Do not duplicate workflow literals in Node assertions as a substitute for
 testing GitHub behavior. [`review.test.ts`](.github/workflows/review.test.ts) executes

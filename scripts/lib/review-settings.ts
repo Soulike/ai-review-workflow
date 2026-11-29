@@ -1,4 +1,4 @@
-import { readFile, realpath, stat } from "node:fs/promises";
+import { open, realpath } from "node:fs/promises";
 import path from "node:path";
 
 export type ReviewSettingsInput = {
@@ -31,7 +31,7 @@ export function requireReasoningEffort(
   return effort;
 }
 
-function isWithin(root: string, candidate: string): boolean {
+export function isWithin(root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
   return (
     relative !== ".." &&
@@ -40,37 +40,63 @@ function isWithin(root: string, candidate: string): boolean {
   );
 }
 
+export async function resolveContainedRelativePath(
+  rootPath: string,
+  relativePath: string,
+): Promise<{ readonly root: string; readonly resolvedPath: string }> {
+  if (path.isAbsolute(relativePath) || path.win32.isAbsolute(relativePath)) {
+    throw new Error("Path must be relative to the trusted root.");
+  }
+  const root = await realpath(rootPath);
+  const candidate = path.resolve(root, relativePath);
+  if (!isWithin(root, candidate)) {
+    throw new Error("Path resolves outside the trusted root.");
+  }
+  const resolvedPath = await realpath(candidate);
+  if (!isWithin(root, resolvedPath)) {
+    throw new Error("Path resolves outside the trusted root.");
+  }
+  return { root, resolvedPath };
+}
+
 async function readPrompt(repositoryRoot: string, reviewPromptPath: string) {
   const invalidPath =
     "review-prompt-path must name a readable Markdown file within the repository.";
-  if (
-    path.isAbsolute(reviewPromptPath) ||
-    path.win32.isAbsolute(reviewPromptPath)
-  ) {
-    throw new Error(invalidPath);
-  }
   if (
     ![".md", ".markdown"].includes(path.extname(reviewPromptPath).toLowerCase())
   ) {
     throw new Error(invalidPath);
   }
   try {
-    const root = await realpath(repositoryRoot);
-    const candidate = path.resolve(root, reviewPromptPath);
-    if (!isWithin(root, candidate)) throw new Error(invalidPath);
-    const target = await realpath(candidate);
-    if (!isWithin(root, target) || !(await stat(target)).isFile())
-      throw new Error(invalidPath);
-    return { path: reviewPromptPath, content: await readFile(target, "utf8") };
+    const { resolvedPath } = await resolveContainedRelativePath(
+      repositoryRoot,
+      reviewPromptPath,
+    );
+    const handle = await open(resolvedPath, "r");
+    try {
+      if (!(await handle.stat()).isFile()) throw new Error(invalidPath);
+      return {
+        path: reviewPromptPath,
+        content: await handle.readFile({ encoding: "utf8" }),
+      };
+    } finally {
+      await handle.close();
+    }
   } catch (cause) {
     throw new Error(invalidPath, { cause });
   }
 }
 
+export type ReviewSettings = {
+  model: string;
+  reasoningEffort: ReasoningEffort;
+  reviewPrompt: { path: string; content: string } | null;
+};
+
 export async function loadReviewSettings(
   inputs: ReviewSettingsInput,
   repositoryRoot: string,
-) {
+): Promise<ReviewSettings> {
   const reasoningEffort = requireReasoningEffort(inputs.reasoningEffort);
   const reviewPromptPath = inputs.reviewPromptPath?.trim();
   return {

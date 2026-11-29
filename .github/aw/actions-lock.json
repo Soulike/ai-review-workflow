@@ -4,6 +4,11 @@
       "repo": "github/gh-aw/actions/setup",
       "version": "v1.2.2",
       "sha": "399a445fe2d8926c616b54b1b82a16b5b2be4445"
+    },
+    "pnpm/action-setup@v6": {
+      "repo": "pnpm/action-setup",
+      "version": "v6",
+      "sha": "73e46992e05b19abd31f2f3c20e0e7370d762115"
     }
   }
 }

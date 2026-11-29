@@ -40,6 +40,12 @@ pre-agent-steps:
       ref: ${{ job.workflow_sha }}
       path: workflow
       persist-credentials: false
+  - name: Set up pnpm
+    uses: pnpm/action-setup@v6
+    with:
+      package_json_file: workflow/package.json
+  - name: Install workflow runtime dependencies
+    run: pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts
   - name: Install compatible Copilot CLI for the custom launcher
     env:
       GH_AW_COMPILED_VERSION: v1.2.2
@@ -55,10 +61,12 @@ pre-agent-steps:
       AI_REVIEW_MODEL: ${{ inputs.model }}
       AI_REVIEW_REASONING_EFFORT: ${{ inputs.reasoning-effort }}
       AI_REVIEW_PROMPT_PATH: ${{ inputs.review-prompt-path }}
+      AI_REVIEW_REVIEWERS_PATH: ${{ inputs.reviewers-path }}
+      AI_REVIEW_DISABLED_REVIEWERS: ${{ inputs.disabled-reviewers }}
       AI_REVIEW_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       AI_REVIEW_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       AI_REVIEW_PR_NUMBER: ${{ github.event.pull_request.number }}
-    run: node workflow/scripts/prepare-review.ts --repository-root consumer
+    run: node workflow/scripts/prepare-review.ts --repository-root consumer --workspace-root "$GITHUB_WORKSPACE" --builtin-reviewers-dir workflow/reviewers
   - name: Install latest review plugins
     env:
       COPILOT_GITHUB_TOKEN: ${{ github.token }}
