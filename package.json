@@ -20,6 +20,9 @@
     "workflows:lint": "node scripts/lint-workflows.ts",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm workflows:check && pnpm workflows:lint"
   },
+  "dependencies": {
+    "yaml": "^2.9.0"
+  },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.13.3",
@@ -28,7 +31,6 @@
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.69.0",
     "vfile": "^6.0.3",
-    "vfile-matter": "^5.0.1",
-    "yaml": "^2.9.0"
+    "vfile-matter": "^5.0.1"
   }
 }

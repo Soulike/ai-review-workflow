@@ -40,6 +40,12 @@ pre-agent-steps:
       ref: ${{ job.workflow_sha }}
       path: workflow
       persist-credentials: false
+  - name: Set up pnpm
+    uses: pnpm/action-setup@v6
+    with:
+      package_json_file: workflow/package.json
+  - name: Install workflow runtime dependencies
+    run: pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts
   - name: Install compatible Copilot CLI for the custom launcher
     env:
       GH_AW_COMPILED_VERSION: v1.2.2

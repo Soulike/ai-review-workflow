@@ -79,20 +79,32 @@ staging, hook policy evaluation, frontmatter parsing, and structured results.
 Both support the review runtime and development tooling; internal modules may
 also perform I/O.
 
-Workflow runtime scripts (`scripts/select-search-mcp.ts`,
-`scripts/resolve-inputs.ts`, `scripts/prepare-review.ts`,
-`scripts/specialist-guard-hook.ts`, `scripts/write-review-result.ts`,
-`scripts/review-gate.ts`, `scripts/engine-gate.ts`) and every module they import
-under `scripts/lib/` (including
-[`lib/yaml-frontmatter.ts`](scripts/lib/yaml-frontmatter.ts),
-[`lib/reviewers.ts`](scripts/lib/reviewers.ts), and
-[`lib/specialist-guard.ts`](scripts/lib/specialist-guard.ts)) execute in GitHub
-Actions directly via Node type stripping without running `pnpm install`. Keep
-all workflow runtime scripts and their imported modules zero-dependency—import
-only Node built-ins and local `scripts/` modules, never packages from
-`devDependencies`. Local/CI tooling (such as
-[`lint-workflows.ts`](scripts/lint-workflows.ts)) and `*.test.ts` files may
-import `devDependencies`.
+Workflow runtime scripts fall into two dependency tiers based on where they run
+in GitHub Actions:
+
+- [`scripts/prepare-review.ts`](scripts/prepare-review.ts) and the `scripts/lib/`
+  modules it imports (such as
+  [`lib/yaml-frontmatter.ts`](scripts/lib/yaml-frontmatter.ts) and
+  [`lib/reviewers.ts`](scripts/lib/reviewers.ts)) run in the `agent` job after
+  `pre-agent-steps` installs production `dependencies` (`yaml`) into `workflow/`
+  via `pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts`.
+  They may import declared production `dependencies` alongside Node built-ins
+  and local `scripts/` modules. Keep `dependencies` minimal and audited; never
+  import packages from `devDependencies` (which remain local/CI-only).
+- Scripts that run in jobs or hook contexts without that install step —
+  `scripts/select-search-mcp.ts`, `scripts/resolve-inputs.ts`,
+  `scripts/write-review-result.ts`, `scripts/review-gate.ts`,
+  `scripts/engine-gate.ts`, and `scripts/specialist-guard-hook.ts` — and every
+  module they import under `scripts/lib/` (including
+  [`lib/specialist-guard.ts`](scripts/lib/specialist-guard.ts)) execute directly
+  via Node type stripping without `pnpm install`. Keep them Node built-in and
+  local `scripts/` module only (no third-party packages from `dependencies` or
+  `devDependencies`). Keeping `specialist-guard-hook.ts` and
+  `lib/specialist-guard.ts` free of third-party imports also keeps the
+  `preToolUse` hook fast and self-contained inside the AWF container.
+
+Local/CI tooling (such as [`lint-workflows.ts`](scripts/lint-workflows.ts)) and
+`*.test.ts` files may import `devDependencies`.
 
 For example, [`write-review-result.ts`](scripts/write-review-result.ts) and
 [`review-gate.ts`](scripts/review-gate.ts) are commands that both import
@@ -156,19 +168,26 @@ When changing workflow setup, preserve these implementation constraints:
   `mcp.tavily.com`). Native `network.allowed-input` adds the `network_allowed`
   input; the public interface forwards it unchanged and gh-aw merges additions
   before starting the firewall.
-- Specialist staging and workspace isolation run during the
-  `Prepare trusted review evidence` pre-Agent step via
-  [`scripts/prepare-review.ts`](scripts/prepare-review.ts) and
-  [`scripts/lib/reviewers.ts`](scripts/lib/reviewers.ts). Preparation loads
-  built-in profiles from `workflow/reviewers/`, applies optional consumer
-  overrides and additions from `reviewers-path` in the exact `consumer` `base`
-  checkout and `disabled-reviewers` exclusions, stages the active set into
-  `/tmp/gh-aw/.github/agents/` (emitting `include-custom-instructions: true`,
-  omitting `tools` so specialists inherit all main-agent tools, and injecting
-  `SPECIALIST_RUNTIME_PREAMBLE`), writes `/tmp/gh-aw/active-reviewers.json` and
-  the Copilot CLI hook config at `$HOME/.copilot/hooks/ai-review-guardrails.json`,
-  and clears unrelated `.github/agents` and `.claude/agents` directories from
-  `$GITHUB_WORKSPACE` without modifying the `consumer` checkout.
+- Workflow runtime dependency installation and specialist staging run during
+  `pre-agent-steps`: right after checking out `workflow`, the job sets up pnpm
+  from `workflow/package.json` (`pnpm/action-setup@v6` with
+  `package_json_file: workflow/package.json`) and installs production
+  `dependencies` (`yaml`) into `workflow/` via
+  `pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts`
+  (never installing consumer dependencies). `Prepare trusted review evidence`
+  then runs [`scripts/prepare-review.ts`](scripts/prepare-review.ts) and
+  [`scripts/lib/reviewers.ts`](scripts/lib/reviewers.ts) (using
+  [`scripts/lib/yaml-frontmatter.ts`](scripts/lib/yaml-frontmatter.ts) backed by
+  `yaml`). Preparation loads built-in profiles from `workflow/reviewers/`,
+  applies optional consumer overrides and additions from `reviewers-path` in the
+  exact `consumer` `base` checkout and `disabled-reviewers` exclusions, stages
+  the active set into `/tmp/gh-aw/.github/agents/` (emitting
+  `include-custom-instructions: true`, omitting `tools` so specialists inherit
+  all main-agent tools, and injecting `SPECIALIST_RUNTIME_PREAMBLE`), writes
+  `/tmp/gh-aw/active-reviewers.json` and the Copilot CLI hook config at
+  `$HOME/.copilot/hooks/ai-review-guardrails.json`, and clears unrelated
+  `.github/agents` and `.claude/agents` directories from `$GITHUB_WORKSPACE`
+  without modifying the `consumer` checkout.
 - **Prompt-and-hook synchronization invariant:** Whenever subagent tool or
   delegation restrictions change, update `SPECIALIST_RUNTIME_PREAMBLE` and
   `HOOK_TOOL_MATCHER` in [`scripts/lib/reviewers.ts`](scripts/lib/reviewers.ts)
