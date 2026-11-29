@@ -47,5 +47,3 @@ interaction flows remain usable, accessible, and clear.
   failure state, or misleading error message).
 - Distinguish genuine usability or WCAG barriers from subjective visual polish
   or brand-style preferences.
-- Route underlying framework Hook/CSS/DOM implementation bugs, machine API
-  breaking changes, or contributor doc drift as an **out-of-scope lead**.

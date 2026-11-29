@@ -50,6 +50,3 @@ predictably, and avoids lifecycle or performance defects.
   changed component or stylesheet.
 - Confirm target browser/framework versions and styling conventions from the
   **consumer repository** before flagging newer or legacy web APIs.
-- Keep findings focused on Web implementation mechanics; route human
-  interaction flow, copy, and WCAG journey issues or XSS/CSP concerns as an
-  **out-of-scope lead**.

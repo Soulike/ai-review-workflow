@@ -52,5 +52,3 @@ complexity.
   boundary) rather than taste or stylistic preference.
 - Confirm whether callers, sibling code paths, or base-revision contracts
   already enforce a precondition before flagging a missing check.
-- Surface suspected defects outside correctness and design briefly as an
-  **out-of-scope lead** rather than expanding into another specialist's domain.

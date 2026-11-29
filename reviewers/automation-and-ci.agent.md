@@ -49,6 +49,3 @@ determinism, and safe reruns.
 - Verify repository compiler/tooling contracts and ADRs before flagging
   intentional workflow conventions (such as pinned versions or compiled lock
   structure).
-- Route untrusted-input exploitation, secret exfiltration, or dependency
-  vulnerability threat analysis as an **out-of-scope lead** when deeper
-  security review is warranted.

@@ -48,6 +48,4 @@ when realistic regressions occur.
   mutation that the assertion would fail to catch (or the permitted refactor
   that an over-coupled test would falsely break).
 - Avoid requesting ceremonial tests for trivial pass-throughs, constants,
-  framework internals, or behavior already proven by static checks; pass
-  confirmed production bugs uncovered while reading tests as an **out-of-scope
-  lead**.
+  framework internals, or behavior already proven by static checks.

@@ -46,6 +46,3 @@ safe to evolve across versions.
 - Verify whether an apparent breaking change is explicitly authorized by an
   accepted ADR, specification, or major-version migration plan in the
   repository before grading its severity.
-- Separate contract defects from prose staleness in guides (note missing
-  documentation updates as an **out-of-scope lead** when documentation is not
-  the primary contract).

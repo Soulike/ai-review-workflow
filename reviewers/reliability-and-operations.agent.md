@@ -47,5 +47,3 @@ faults stay bounded, diagnosable, and recoverable.
 - For performance or resource-bound findings, identify the concrete growth
   driver (such as input cardinality, fan-out factor, or leaked handle per call)
   and realistic operational trigger rather than flagging micro-optimizations.
-- Distinguish real operational failure modes from adversarial attack paths
-  (pass suspected security abuse as an **out-of-scope lead**).

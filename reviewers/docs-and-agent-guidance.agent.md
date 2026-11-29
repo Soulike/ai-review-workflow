@@ -55,5 +55,4 @@ structural clarity, trigger precision, and sustainable maintenance boundaries.
   findings, and specify the concrete misrouting scenario when flagging
   overlapping or weak selection triggers.
 - Avoid nitpicking prose style when meaning, accuracy, and discoverability
-  are sound; route code or contract bugs discovered while cross-checking docs
-  as an **out-of-scope lead**.
+  are sound.

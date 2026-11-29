@@ -49,5 +49,4 @@ dependencies cannot bypass security controls or expose sensitive data.
   intentional instruction-level boundaries vs. hard execution barriers) rather
   than reporting already-accepted architectural tradeoffs as new bugs.
 - Do not report hypothetical vulnerabilities without a reachable entry point
-  or concrete weakness; report non-security CI plumbing or logic defects as an
-  **out-of-scope lead** instead.
+  or concrete weakness.
