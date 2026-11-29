@@ -31,7 +31,7 @@ export function requireReasoningEffort(
   return effort;
 }
 
-function isWithin(root: string, candidate: string): boolean {
+export function isWithin(root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
   return (
     relative !== ".." &&
@@ -67,10 +67,16 @@ async function readPrompt(repositoryRoot: string, reviewPromptPath: string) {
   }
 }
 
+export type ReviewSettings = {
+  model: string;
+  reasoningEffort: ReasoningEffort;
+  reviewPrompt: { path: string; content: string } | null;
+};
+
 export async function loadReviewSettings(
   inputs: ReviewSettingsInput,
   repositoryRoot: string,
-) {
+): Promise<ReviewSettings> {
   const reasoningEffort = requireReasoningEffort(inputs.reasoningEffort);
   const reviewPromptPath = inputs.reviewPromptPath?.trim();
   return {

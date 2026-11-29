@@ -1,27 +1,87 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { readReviewTarget } from "./lib/review-target.ts";
 import { prepareReview } from "./lib/prepare-review.ts";
 
-const { values } = parseArgs({
-  options: { "repository-root": { type: "string" } },
-});
-if (!values["repository-root"])
-  throw new Error("--repository-root is required.");
-const settings = await prepareReview(
-  values["repository-root"],
-  {
-    model: process.env.AI_REVIEW_MODEL,
-    reasoningEffort: process.env.AI_REVIEW_REASONING_EFFORT,
-    reviewPromptPath: process.env.AI_REVIEW_PROMPT_PATH,
-  },
-  readReviewTarget(),
-  process.env.GITHUB_TOKEN ?? "",
+const DEFAULT_BUILTIN_REVIEWERS_DIR = fileURLToPath(
+  new URL("../reviewers", import.meta.url),
 );
-await mkdir("/tmp/gh-aw", { recursive: true });
-await writeFile(
-  "/tmp/gh-aw/repository-review-prompt.md",
-  settings.reviewPrompt?.content ??
-    "No additional repository review criteria.\n",
+const DEFAULT_HOOK_SCRIPT_PATH = fileURLToPath(
+  new URL("./specialist-guard-hook.ts", import.meta.url),
 );
-console.log("Verified exact review revisions.");
+
+function resolveHomeDir(): string {
+  const fromEnv = process.env.HOME?.trim();
+  return fromEnv && fromEnv.length > 0 ? fromEnv : os.homedir();
+}
+
+try {
+  const { values } = parseArgs({
+    options: {
+      "repository-root": { type: "string" },
+      "workspace-root": { type: "string" },
+      "builtin-reviewers-dir": { type: "string" },
+      "staging-agents-dir": { type: "string" },
+      "active-reviewers-manifest": { type: "string" },
+      "hook-config-path": { type: "string" },
+      "hook-script-path": { type: "string" },
+      "review-prompt-output": { type: "string" },
+    },
+  });
+  const repositoryRoot = values["repository-root"];
+  if (!repositoryRoot) {
+    throw new Error("--repository-root is required.");
+  }
+
+  const workspaceRoot = values["workspace-root"];
+  const reviewPromptOutput =
+    values["review-prompt-output"] ?? "/tmp/gh-aw/repository-review-prompt.md";
+  const settings = await prepareReview(
+    repositoryRoot,
+    {
+      model: process.env.AI_REVIEW_MODEL,
+      reasoningEffort: process.env.AI_REVIEW_REASONING_EFFORT,
+      reviewPromptPath: process.env.AI_REVIEW_PROMPT_PATH,
+    },
+    readReviewTarget(),
+    process.env.GITHUB_TOKEN ?? "",
+    {
+      builtinReviewersDir:
+        values["builtin-reviewers-dir"] ?? DEFAULT_BUILTIN_REVIEWERS_DIR,
+      reviewersPath: process.env.AI_REVIEW_REVIEWERS_PATH,
+      disabledReviewers: process.env.AI_REVIEW_DISABLED_REVIEWERS,
+      stagingAgentsDir:
+        values["staging-agents-dir"] ?? "/tmp/gh-aw/.github/agents",
+      activeReviewersManifestPath:
+        values["active-reviewers-manifest"] ??
+        "/tmp/gh-aw/active-reviewers.json",
+      hookConfigPath:
+        values["hook-config-path"] ??
+        path.join(
+          resolveHomeDir(),
+          ".copilot",
+          "hooks",
+          "ai-review-guardrails.json",
+        ),
+      hookScriptPath: values["hook-script-path"] ?? DEFAULT_HOOK_SCRIPT_PATH,
+      ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
+    },
+  );
+  await mkdir(path.dirname(reviewPromptOutput), { recursive: true });
+  await writeFile(
+    reviewPromptOutput,
+    settings.reviewPrompt?.content ??
+      "No additional repository review criteria.\n",
+  );
+  console.log(
+    `Verified exact review revisions and staged ${settings.specialists.activeReviewers.length} specialist reviewer(s).`,
+  );
+} catch (error) {
+  console.error(
+    error instanceof Error ? error.message : "Failed to prepare review.",
+  );
+  process.exitCode = 1;
+}

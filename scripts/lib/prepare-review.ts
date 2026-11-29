@@ -2,18 +2,42 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   loadReviewSettings,
+  type ReviewSettings,
   type ReviewSettingsInput,
 } from "./review-settings.ts";
+import {
+  prepareSpecialists,
+  type SpecialistPreparationOptions,
+  type StagedSpecialistsResult,
+} from "./reviewers.ts";
 import type { ReviewTarget } from "./review-target.ts";
 
 const executeFile = promisify(execFile);
+
+export type PreparedReviewWithSpecialists = ReviewSettings & {
+  readonly specialists: StagedSpecialistsResult;
+};
 
 export async function prepareReview(
   repositoryRoot: string,
   inputs: ReviewSettingsInput,
   target: ReviewTarget,
   token: string,
-) {
+): Promise<ReviewSettings>;
+export async function prepareReview(
+  repositoryRoot: string,
+  inputs: ReviewSettingsInput,
+  target: ReviewTarget,
+  token: string,
+  specialists: SpecialistPreparationOptions,
+): Promise<PreparedReviewWithSpecialists>;
+export async function prepareReview(
+  repositoryRoot: string,
+  inputs: ReviewSettingsInput,
+  target: ReviewTarget,
+  token: string,
+  specialists?: SpecialistPreparationOptions,
+): Promise<ReviewSettings | PreparedReviewWithSpecialists> {
   const settings = await loadReviewSettings(inputs, repositoryRoot);
   const git = async (...args: string[]) =>
     (await executeFile("git", ["-C", repositoryRoot, ...args])).stdout.trim();
@@ -46,5 +70,9 @@ export async function prepareReview(
     );
   }
   await git("cat-file", "-e", `${target.expectedHeadSha}^{commit}`);
-  return settings;
+  if (specialists === undefined) {
+    return settings;
+  }
+  const staged = await prepareSpecialists(repositoryRoot, specialists);
+  return { ...settings, specialists: staged };
 }
