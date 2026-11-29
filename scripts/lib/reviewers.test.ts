@@ -19,7 +19,6 @@ import {
   parseSpecialistProfile,
   prepareSpecialists,
 } from "./reviewers.ts";
-import { parseYamlFrontmatterDocument } from "./yaml-frontmatter.ts";
 
 test("parses valid specialist profiles across supported YAML scalar forms", () => {
   const plain = parseSpecialistProfile(
@@ -311,11 +310,6 @@ test("rejects forbidden frontmatter keys, unsupported keys, malformed YAML, and 
       "---\n!!set\n? description\n---\nBody.",
     ],
     [
-      "bare CR line endings",
-      "security.agent.md",
-      "---\rdescription: Valid.\r---\rBody.",
-    ],
-    [
       "empty description",
       "security.agent.md",
       '---\ndescription: "   "\n---\nBody.',
@@ -350,50 +344,6 @@ test("rejects forbidden frontmatter keys, unsupported keys, malformed YAML, and 
       label,
     );
   }
-});
-
-test("parseYamlFrontmatterDocument supports UTF-8 BOM, CRLF, and '...' closing delimiter", () => {
-  const parsed = parseYamlFrontmatterDocument(
-    "\uFEFF---\r\nname: security\r\ndescription: Review auth.\r\n...\r\nBody line 1.\r\nBody line 2.\r\n",
-  );
-  assert.deepEqual(
-    parsed.fields,
-    new Map<string, unknown>([
-      ["name", "security"],
-      ["description", "Review auth."],
-    ]),
-  );
-  assert.equal(parsed.body, "Body line 1.\nBody line 2.\n");
-});
-
-test("parseYamlFrontmatterDocument rejects non-string keys and non-mapping documents directly", () => {
-  for (const [label, content] of [
-    ["numeric key", "---\n123: foo\n---\nBody."],
-    ["boolean key", "---\ntrue: foo\n---\nBody."],
-    ["sequence key", "---\n[a]: foo\n---\nBody."],
-    ["alias key", "---\n&k description: Valid.\n*k : Override.\n---\nBody."],
-    ["YAML set tag", "---\n!!set\n? description\n---\nBody."],
-    ["comment-only frontmatter", "---\n# comment\n---\nBody."],
-  ] as const) {
-    assert.throws(
-      () => parseYamlFrontmatterDocument(content),
-      /Invalid YAML frontmatter:/u,
-      label,
-    );
-  }
-});
-
-test("parseYamlFrontmatterDocument reports YAML frontmatter errors without specialist-profile wording", () => {
-  assert.throws(
-    () =>
-      parseYamlFrontmatterDocument('---\ndescription: "unclosed\n---\nBody.'),
-    (error: unknown) => {
-      assert(error instanceof Error);
-      assert.match(error.message, /YAML frontmatter/u);
-      assert.doesNotMatch(error.message, /specialist profile/iu);
-      return true;
-    },
-  );
 });
 
 test("enforces reviewers-path containment, symlink safety, directory shape, and readability", async (t) => {

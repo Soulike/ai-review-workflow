@@ -10,8 +10,9 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { VFile } from "vfile";
+import { matter } from "vfile-matter";
 import { isWithin, resolveContainedRelativePath } from "./review-settings.ts";
-import { parseYamlFrontmatterDocument } from "./yaml-frontmatter.ts";
 
 export type ParsedSpecialistProfile = {
   readonly id: string;
@@ -93,15 +94,44 @@ export function parseSpecialistProfile(
     );
   }
 
-  let parsedDocument;
+  const file = new VFile(
+    rawContent.startsWith("\uFEFF") ? rawContent.slice(1) : rawContent,
+  );
   try {
-    parsedDocument = parseYamlFrontmatterDocument(rawContent);
+    matter(file, {
+      strip: true,
+      yaml: { uniqueKeys: true, mapAsMap: true, maxAliasCount: 0 },
+    });
   } catch (cause) {
     const detail =
       cause instanceof Error ? cause.message : "malformed YAML frontmatter.";
-    throw formatProfileError(filename, detail, cause);
+    throw formatProfileError(
+      filename,
+      `invalid YAML frontmatter: ${detail}`,
+      cause,
+    );
   }
-  const { fields, body } = parsedDocument;
+
+  const rawMatter: unknown = file.data.matter;
+  if (!(rawMatter instanceof Map) || rawMatter.size === 0) {
+    throw formatProfileError(
+      filename,
+      "frontmatter must be a non-empty YAML mapping delimited by '---'.",
+    );
+  }
+
+  const fields = new Map<string, unknown>();
+  for (const [key, value] of rawMatter.entries()) {
+    if (typeof key !== "string") {
+      throw formatProfileError(
+        filename,
+        "YAML frontmatter keys must be strings.",
+      );
+    }
+    fields.set(key, value);
+  }
+
+  const body = String(file);
 
   for (const key of fields.keys()) {
     if (FORBIDDEN_FRONTMATTER_KEYS.has(key)) {

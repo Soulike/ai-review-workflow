@@ -66,7 +66,7 @@ scripts/                           Commands launched by workflows or package.jso
   prepare-review.ts                Verifies base/head revisions and stages prompt, specialists, and hook
   specialist-guard-hook.ts         Executable Copilot CLI preToolUse guardrail hook for subagents
   lib/                             Internal modules imported by those commands (including reviewers.ts,
-                                   specialist-guard.ts, yaml-frontmatter.ts, and builtin-reviewers.test.ts)
+                                   specialist-guard.ts, and builtin-reviewers.test.ts)
 docs/                              Consumer setup, repository conventions, and decisions
 package.json                       Shared local/CI command entrypoints
 ```
@@ -75,7 +75,7 @@ Keep executable entrypoints at the top of `scripts/` and the modules they import
 in `scripts/lib/`. Entrypoints connect a task to command-line arguments,
 environment variables, workflow outputs, diagnostics, and exit status. Internal
 modules own behavior such as input validation, Git preparation, specialist
-staging, hook policy evaluation, frontmatter parsing, and structured results.
+staging, hook policy evaluation, and structured results.
 Both support the review runtime and development tooling; internal modules may
 also perform I/O.
 
@@ -84,10 +84,10 @@ in GitHub Actions:
 
 - [`scripts/prepare-review.ts`](scripts/prepare-review.ts) and the `scripts/lib/`
   modules it imports (such as
-  [`lib/yaml-frontmatter.ts`](scripts/lib/yaml-frontmatter.ts) and
   [`lib/reviewers.ts`](scripts/lib/reviewers.ts)) run in the `agent` job after
-  `pre-agent-steps` installs production `dependencies` (`yaml`) into `workflow/`
-  via `pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts`.
+  `pre-agent-steps` installs production `dependencies` (`vfile` and
+  `vfile-matter`) into `workflow/` via
+  `pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts`.
   They may import declared production `dependencies` alongside Node built-ins
   and local `scripts/` modules. Keep `dependencies` minimal and audited; never
   import packages from `devDependencies` (which remain local/CI-only).
@@ -172,13 +172,13 @@ When changing workflow setup, preserve these implementation constraints:
   `pre-agent-steps`: right after checking out `workflow`, the job sets up pnpm
   from `workflow/package.json` (`pnpm/action-setup@v6` with
   `package_json_file: workflow/package.json`) and installs production
-  `dependencies` (`yaml`) into `workflow/` via
+  `dependencies` (`vfile` and `vfile-matter`) into `workflow/` via
   `pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts`
   (never installing consumer dependencies). `Prepare trusted review evidence`
   then runs [`scripts/prepare-review.ts`](scripts/prepare-review.ts) and
-  [`scripts/lib/reviewers.ts`](scripts/lib/reviewers.ts) (using
-  [`scripts/lib/yaml-frontmatter.ts`](scripts/lib/yaml-frontmatter.ts) backed by
-  `yaml`). Preparation loads built-in profiles from `workflow/reviewers/`,
+  [`scripts/lib/reviewers.ts`](scripts/lib/reviewers.ts) (parsing `.agent.md`
+  frontmatter with `vfile-matter`). Preparation loads built-in profiles from
+  `workflow/reviewers/`,
   applies optional consumer overrides and additions from `reviewers-path` in the
   exact `consumer` `base` checkout and `disabled-reviewers` exclusions, stages
   the active set into `/tmp/gh-aw/.github/agents/` (emitting

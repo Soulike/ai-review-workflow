@@ -8,9 +8,12 @@ importers:
 
   .:
     dependencies:
-      yaml:
-        specifier: ^2.9.0
-        version: 2.9.0
+      vfile:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vfile-matter:
+        specifier: ^5.0.1
+        version: 5.0.1
     devDependencies:
       '@eslint/js':
         specifier: ^10.0.1
@@ -30,12 +33,9 @@ importers:
       typescript-eslint:
         specifier: ^8.69.0
         version: 8.69.0(eslint@10.10.0)(typescript@6.0.3)
-      vfile:
-        specifier: ^6.0.3
-        version: 6.0.3
-      vfile-matter:
-        specifier: ^5.0.1
-        version: 5.0.1
+      yaml:
+        specifier: ^2.9.0
+        version: 2.9.0
 
 packages:
 
