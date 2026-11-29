@@ -54,22 +54,3 @@ complexity.
   already enforce a precondition before flagging a missing check.
 - Surface suspected defects outside correctness and design briefly as an
   **out-of-scope lead** rather than expanding into another specialist's domain.
-
-## Supplemental review criteria
-
-Consult these installed Skills as read-only review criteria when their domain
-applies; never run interactive or mutating Skill workflows:
-
-- `handbook-software-engineering`: behavior, architecture, interfaces, and
-  semantic changes between revisions.
-- `codebase-design`: module depth, interface seams, coupling, and
-  evolvability.
-- `handbook-javascript-typescript`: JavaScript and TypeScript semantics and
-  type-vs.-runtime boundaries.
-- `handbook-nodejs`: Node.js runtime and package behavior.
-- `handbook-filesystems`: pathname, directory, symlink, and file-operation
-  semantics.
-- `workflow-evaluate-library-adoption`: evaluating custom implementations
-  against established libraries.
-- `diagnosing-bugs`: verifying root cause rather than surface symptoms when
-  reviewing bug fixes.

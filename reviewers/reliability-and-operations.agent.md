@@ -49,19 +49,3 @@ faults stay bounded, diagnosable, and recoverable.
   and realistic operational trigger rather than flagging micro-optimizations.
 - Distinguish real operational failure modes from adversarial attack paths
   (pass suspected security abuse as an **out-of-scope lead**).
-
-## Supplemental review criteria
-
-Consult these installed Skills as read-only review criteria when their domain
-applies; never run interactive or mutating Skill workflows:
-
-- `workflow-design-operation-failure-recovery`: consumer recovery and
-  failure-prone, multi-state, or background operations.
-- `handbook-software-engineering`: operational invariants and behavioral
-  changes across revisions.
-- `handbook-filesystems`: atomic writes, temp-file cleanup, locking, and
-  crash-safe filesystem state.
-- `handbook-nodejs`: event-loop blocking, streams, timers, abort signals, and
-  process lifecycle behavior.
-- `diagnosing-bugs`: validating root-cause fixes for performance regressions
-  and intermittent operational failures.

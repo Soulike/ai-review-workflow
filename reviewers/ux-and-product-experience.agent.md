@@ -49,16 +49,3 @@ interaction flows remain usable, accessible, and clear.
   or brand-style preferences.
 - Route underlying framework Hook/CSS/DOM implementation bugs, machine API
   breaking changes, or contributor doc drift as an **out-of-scope lead**.
-
-## Supplemental review criteria
-
-Consult these installed Skills as read-only review criteria when their domain
-applies; never run interactive or mutating Skill workflows:
-
-- `handbook-product-experience`: interaction flows, usability principles,
-  error recovery, and human-centered interface quality.
-- `workflow-probe-web-usability-with-agents`: task-path usability risk
-  criteria for interactive web flows (read criteria only; do not execute
-  candidate apps or live probes).
-- `modern-web-guidance`: accessible web controls, forms, validation, autofill,
-  and interactive HTML patterns when reviewing Web surfaces.

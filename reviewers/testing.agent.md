@@ -51,15 +51,3 @@ when realistic regressions occur.
   framework internals, or behavior already proven by static checks; pass
   confirmed production bugs uncovered while reading tests as an **out-of-scope
   lead**.
-
-## Supplemental review criteria
-
-Consult these installed Skills as read-only review criteria when their domain
-applies; never run interactive or mutating Skill workflows:
-
-- `workflow-manage-automated-tests`: test effectiveness, coverage decisions,
-  seam selection, and trustworthy test execution.
-- `tdd`: behavior-first seam testing, independent oracles, and avoiding
-  implementation-coupled mocks.
-- `handbook-software-engineering`: distinguishing owned contracts from
-  implementation details.
