@@ -341,7 +341,7 @@ The gate split keeps validation behind detection as intended in #32, so the core
 
 #### Optional suggestions
 
-- 🧹 **Nit · Name the required check** (`docs/consumer-setup/verification-and-recovery.md`) — Naming `Review / AI review gate` directly helps new callers pick the right status check.
+- 🧹 **Nit · Name the required check** (`docs/consumer-setup.md`) — Naming `Review / AI review gate` directly helps new callers pick the right status check.
 
 ---
 

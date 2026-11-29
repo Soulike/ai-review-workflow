@@ -223,7 +223,7 @@ including skipped or missing validation. The public wrapper's final
 later `conclusion` job) via `scripts/engine-gate.ts`. Putting that final gate
 inside the compiled workflow would leave framework finalization outside its
 result. The public required-check name is documented in the
-[verification guide](docs/consumer-setup/verification-and-recovery.md#verify-and-require-the-gate).
+[verification guide](docs/consumer-setup.md#verify-and-require-the-gate).
 
 ## Test and validate your change
 
@@ -299,12 +299,12 @@ Consumers, including this repository, use `@main`; there is no release or
 version-bump process. Self-review exercises the deployed workflow, not the
 workflow changes proposed in that PR. After merging execution changes, verify
 a fresh PR run using the
-[live verification checklist](docs/consumer-setup/verification-and-recovery.md#verify-and-require-the-gate).
+[live verification checklist](docs/consumer-setup.md#verify-and-require-the-gate).
 Record its run URL, event revisions, implementation SHA, and structured verdict
 in the issue or PR, distinguishing review content from workflow health.
 
 For failed runs, use the
-[rerun and artifact guidance](docs/consumer-setup/verification-and-recovery.md#drafts-changes-and-recovery).
+[rerun and artifact guidance](docs/consumer-setup.md#drafts-changes-and-recovery).
 If broken `main` prevents a repair PR from passing review, an authorized
 maintainer may temporarily relax only the review's required-check rule. Keep
 PR-required changes and candidate CI, record the reason, and obtain human
