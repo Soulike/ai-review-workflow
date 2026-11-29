@@ -1,0 +1,7 @@
+# Keep workflow runtime installs scoped to this repository when checked out at
+# `workflow/` under a consumer repository's `$GITHUB_WORKSPACE` (which may have
+# its own `pnpm-workspace.yaml`). Without this boundary, `pnpm` walks upward,
+# installs the consumer workspace instead, and leaves `workflow/node_modules`
+# missing `vfile` and `vfile-matter` for `scripts/prepare-review.ts`.
+packages:
+  - "."

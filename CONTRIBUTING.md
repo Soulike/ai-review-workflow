@@ -69,6 +69,7 @@ scripts/                           Commands launched by workflows or package.jso
                                    specialist-guard.ts, and builtin-reviewers.test.ts)
 docs/                              Consumer setup, repository conventions, and decisions
 package.json                       Shared local/CI command entrypoints
+pnpm-workspace.yaml                Workspace boundary isolating workflow runtime installs from consumers
 ```
 
 Keep executable entrypoints at the top of `scripts/` and the modules they import
@@ -174,7 +175,9 @@ When changing workflow setup, preserve these implementation constraints:
   `package_json_file: workflow/package.json`) and installs production
   `dependencies` (`vfile` and `vfile-matter`) into `workflow/` via
   `pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts`
-  (never installing consumer dependencies). `Prepare trusted review evidence`
+  (bounded to `workflow/` by [`pnpm-workspace.yaml`](pnpm-workspace.yaml) so a
+  consumer repository's workspace file cannot redirect the install; never
+  installing consumer dependencies). `Prepare trusted review evidence`
   then runs [`scripts/prepare-review.ts`](scripts/prepare-review.ts) and
   [`scripts/lib/reviewers.ts`](scripts/lib/reviewers.ts) (parsing `.agent.md`
   frontmatter with `vfile-matter`). Preparation loads built-in profiles from

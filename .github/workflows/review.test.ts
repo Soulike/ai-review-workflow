@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import {
   chmod,
+  copyFile,
   mkdtemp,
   mkdir,
+  readdir,
   readFile,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -439,5 +442,81 @@ for (const workflowFile of compiledWorkflows) {
     const combinedPrompt = promptChunks.map(([, value]) => value).join("\n");
     assert.match(combinedPrompt, /# Repository-aware pull-request review/u);
     assert.match(combinedPrompt, /## Publication contract/u);
+  });
+
+  test(`${workflowFile}: runtime dependency installation stays scoped to workflow under a consumer workspace`, async (t) => {
+    const compiled = parseDocument(
+      await readFile(new URL(workflowFile, root), "utf8"),
+    );
+    const steps = compiled.getIn(["jobs", "agent", "steps"]);
+    assert.ok(isSeq(steps));
+    const installStep = steps.items.find(
+      (item) =>
+        isMap(item) &&
+        item.get("name") === "Install workflow runtime dependencies",
+    );
+    assert.ok(
+      isMap(installStep),
+      "expected Install workflow runtime dependencies step",
+    );
+    const installCommand = installStep.get("run");
+    assert.ok(typeof installCommand === "string");
+
+    const temporary = await mkdtemp(
+      path.join(os.tmpdir(), "workflow-pnpm-scope-"),
+    );
+    t.after(() => rm(temporary, { recursive: true, force: true }));
+
+    await writeFile(
+      path.join(temporary, "package.json"),
+      JSON.stringify({ name: "consumer-root", private: true }),
+    );
+    await writeFile(
+      path.join(temporary, "pnpm-workspace.yaml"),
+      'packages:\n  - "sub/*"\n',
+    );
+    await mkdir(path.join(temporary, "sub", "a"), { recursive: true });
+    await writeFile(
+      path.join(temporary, "sub", "a", "package.json"),
+      JSON.stringify({ name: "a" }),
+    );
+
+    const offlineEnv = { ...process.env, pnpm_config_offline: "true" };
+    await promisify(execFile)(
+      "pnpm",
+      ["install", "--lockfile-only", "--ignore-scripts"],
+      { cwd: temporary, env: offlineEnv },
+    );
+
+    const workflowDir = path.join(temporary, "workflow");
+    await mkdir(workflowDir, { recursive: true });
+    const rootEntries = await readdir(root);
+    for (const filename of ["package.json", "pnpm-lock.yaml"]) {
+      await copyFile(new URL(filename, root), path.join(workflowDir, filename));
+    }
+    if (rootEntries.includes("pnpm-workspace.yaml")) {
+      await copyFile(
+        new URL("pnpm-workspace.yaml", root),
+        path.join(workflowDir, "pnpm-workspace.yaml"),
+      );
+    }
+
+    await promisify(execFile)("/bin/bash", ["-eu", "-c", installCommand], {
+      cwd: temporary,
+      env: offlineEnv,
+    });
+
+    await promisify(execFile)(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        'import { VFile } from "vfile"; import { matter } from "vfile-matter"; if (typeof VFile !== "function" || typeof matter !== "function") process.exit(1);',
+      ],
+      { cwd: workflowDir },
+    );
+    await assert.rejects(stat(path.join(temporary, "node_modules")), {
+      code: "ENOENT",
+    });
   });
 }
