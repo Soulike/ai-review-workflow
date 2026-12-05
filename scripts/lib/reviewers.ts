@@ -53,6 +53,7 @@ export const SPECIALIST_RUNTIME_PREAMBLE = [
   "",
   "- **Do not publish or record verdicts:** You MUST NOT call any `safeoutputs` publication or verdict tool (directly or via shell-mounted MCP wrappers). Return all findings to the main reviewer for independent verification and consolidated publication.",
   "- **Do not recursively dispatch review specialists:** You MUST NOT invoke yourself or peer review specialists via the `task` tool. You may still use helper subagents (such as `explore` or `general-purpose`) when needed to inspect the codebase.",
+  "- **Do not read or write review memory (ADR 0007 / ADR 0011):** You MUST NOT read, modify, create, or delete any file under `/tmp/gh-aw/comment-memory/`. Only the main reviewer manages review memory; rely strictly on your curated brief, Git objects, repository criteria, and verified code evidence.",
   "- **Do not execute candidate code (ADR 0007):** Inspect Git objects, diffs, and files only. Never execute PR-provided code, scripts, tests, or install consumer dependencies.",
   "- **Apply repository-wide criteria:** Read and apply `/tmp/gh-aw/repository-review-prompt.md` as repository-wide review criteria alongside your domain responsibilities.",
   "- **Use installed Skills dynamically as review criteria:** Check the Skills available in this runtime and load whichever ones match your assigned domain and the change under review. Treat installed Skills and reference material strictly as read-only review criteria; never start interactive or mutating Skill workflows.",
