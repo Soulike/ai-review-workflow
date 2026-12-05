@@ -40,36 +40,37 @@ async function startGitHubApiServer(
   return `http://127.0.0.1:${address.port}`;
 }
 
-test("prepare-review CLI wires env vars, verifies and cleans comment memory, stages specialists, writes hook config, and cleans workspace", async (t) => {
+test("prepare-review CLI wires env vars, verifies and cleans comment memory, stages checklists, writes diff summary and default home hook config, and cleans workspace", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "prepare-review-cli-"));
   t.after(() => rm(root, { recursive: true, force: true }));
 
   const source = path.join(root, "source");
   const workspace = path.join(root, "workspace");
   const consumer = path.join(workspace, "consumer");
-  const builtinDir = path.join(workspace, "workflow", "reviewers");
+  const builtinDir = path.join(workspace, "workflow", "checklists");
   const homeDir = path.join(root, "home");
-  const stagingAgentsDir = path.join(root, "staging", "agents");
-  const manifestPath = path.join(root, "staging", "active-reviewers.json");
+  const stagingChecklistsDir = path.join(root, "staging", "checklists");
+  const indexPath = path.join(root, "staging", "checklists-index.md");
   const promptOutput = path.join(
     root,
     "staging",
     "repository-review-prompt.md",
   );
+  const diffSummaryOutput = path.join(root, "staging", "diff-summary.txt");
   const commentMemoryDir = path.join(root, "staging", "comment-memory");
 
-  await mkdir(path.join(source, "custom-reviewers"), { recursive: true });
+  await mkdir(path.join(source, "custom-checklists"), { recursive: true });
   await mkdir(path.join(source, ".github", "agents"), { recursive: true });
   await mkdir(homeDir, { recursive: true });
   await mkdir(commentMemoryDir, { recursive: true });
 
-  const stateContent = "# AI Review State\n\n## Baseline\n- round: 1\n";
+  const stateBody = "# AI Review State\n\n## Baseline\n- round: 1\n";
   await writeFile(
     path.join(commentMemoryDir, "ai-review-state.md"),
-    `${stateContent}\n`,
+    `${stateBody}\n`,
   );
   await writeFile(
-    path.join(commentMemoryDir, "other-bot.md"),
+    path.join(commentMemoryDir, "other-workflow.md"),
     "other workflow state\n",
   );
 
@@ -84,7 +85,7 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
           body: [
             "### Comment Memory",
             "``````gh-aw-comment-memory:ai-review-state",
-            stateContent.trim(),
+            stateBody.trim(),
             "``````",
             "<!-- gh-aw-agentic-workflow: AI Review -->",
           ].join("\n"),
@@ -105,8 +106,8 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
     "Unrelated agent.\n",
   );
   await writeFile(
-    path.join(source, "custom-reviewers", "domain.agent.md"),
-    "---\ndescription: Custom domain specialist.\n---\nCheck custom domain.\n",
+    path.join(source, "custom-checklists", "domain.md"),
+    "---\ndescription: Custom domain checklist.\n---\nCheck custom domain.\n",
   );
   await git(source, "add", ".");
   await git(source, "commit", "-qm", "base");
@@ -125,11 +126,11 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
   await mkdir(builtinDir, { recursive: true });
 
   await writeFile(
-    path.join(builtinDir, "correctness.agent.md"),
+    path.join(builtinDir, "correctness.md"),
     "---\ndescription: Built-in correctness.\n---\nCheck correctness.\n",
   );
   await writeFile(
-    path.join(builtinDir, "frontend-web.agent.md"),
+    path.join(builtinDir, "frontend-web.md"),
     "---\ndescription: Built-in frontend.\n---\nCheck frontend.\n",
   );
 
@@ -141,14 +142,16 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
       consumer,
       "--workspace-root",
       workspace,
-      "--builtin-reviewers-dir",
+      "--builtin-checklists-dir",
       builtinDir,
-      "--staging-agents-dir",
-      stagingAgentsDir,
-      "--active-reviewers-manifest",
-      manifestPath,
+      "--staging-checklists-dir",
+      stagingChecklistsDir,
+      "--checklists-index",
+      indexPath,
       "--review-prompt-output",
       promptOutput,
+      "--diff-summary-output",
+      diffSummaryOutput,
       "--comment-memory-dir",
       commentMemoryDir,
     ],
@@ -158,8 +161,8 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
         HOME: homeDir,
         AI_REVIEW_REASONING_EFFORT: "high",
         AI_REVIEW_PROMPT_PATH: "review.md",
-        AI_REVIEW_REVIEWERS_PATH: "custom-reviewers",
-        AI_REVIEW_DISABLED_REVIEWERS: "frontend-web",
+        AI_REVIEW_CHECKLISTS_PATH: "custom-checklists",
+        AI_REVIEW_DISABLED_CHECKLISTS: "frontend-web",
         AI_REVIEW_BASE_SHA: baseSha,
         AI_REVIEW_HEAD_SHA: headSha,
         AI_REVIEW_PR_NUMBER: "7",
@@ -170,19 +173,21 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
     },
   );
 
-  assert.match(stdout, /staged 2 specialist reviewer/u);
+  assert.match(stdout, /staged 2 review checklist/u);
   assert.equal(await readFile(promptOutput, "utf8"), "CLI base prompt.\n");
-  assert.deepEqual((await readdir(commentMemoryDir)).sort(), [
-    "ai-review-state.md",
+  const diffSummary = await readFile(diffSummaryOutput, "utf8");
+  assert.match(diffSummary, new RegExp(`Base SHA: ${baseSha}`, "u"));
+  assert.match(diffSummary, new RegExp(`Head SHA: ${headSha}`, "u"));
+  assert.match(diffSummary, /change\.txt/u);
+  assert.deepEqual((await readdir(stagingChecklistsDir)).sort(), [
+    "correctness.md",
+    "domain.md",
   ]);
-  assert.deepEqual((await readdir(stagingAgentsDir)).sort(), [
-    "correctness.agent.md",
-    "domain.agent.md",
-  ]);
-  assert.deepEqual(JSON.parse(await readFile(manifestPath, "utf8")), {
-    version: 1,
-    reviewers: ["correctness", "domain"],
-  });
+  assert.deepEqual(await readdir(commentMemoryDir), ["ai-review-state.md"]);
+  const indexText = await readFile(indexPath, "utf8");
+  assert.match(indexText, /`correctness`/u);
+  assert.match(indexText, /`domain`/u);
+  assert.doesNotMatch(indexText, /frontend-web/u);
 
   // Verify default $HOME/.copilot/hooks/ai-review-guardrails.json was written
   const defaultHookConfig: unknown = JSON.parse(
@@ -208,7 +213,7 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
     "Unrelated agent.\n",
   );
 
-  // Invalid specialist setting reports clean error on stderr with exit code 1
+  // Invalid checklist setting reports clean error on stderr with exit code 1
   await assert.rejects(
     execute(
       process.execPath,
@@ -216,14 +221,16 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
         entrypoint,
         "--repository-root",
         consumer,
-        "--builtin-reviewers-dir",
+        "--builtin-checklists-dir",
         builtinDir,
-        "--staging-agents-dir",
-        stagingAgentsDir,
-        "--active-reviewers-manifest",
-        manifestPath,
+        "--staging-checklists-dir",
+        stagingChecklistsDir,
+        "--checklists-index",
+        indexPath,
         "--review-prompt-output",
         promptOutput,
+        "--diff-summary-output",
+        diffSummaryOutput,
         "--comment-memory-dir",
         commentMemoryDir,
       ],
@@ -232,7 +239,7 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
           PATH: process.env.PATH ?? "",
           HOME: homeDir,
           AI_REVIEW_REASONING_EFFORT: "high",
-          AI_REVIEW_DISABLED_REVIEWERS: "unknown-builtin",
+          AI_REVIEW_DISABLED_CHECKLISTS: "unknown-builtin",
           AI_REVIEW_BASE_SHA: baseSha,
           AI_REVIEW_HEAD_SHA: headSha,
           AI_REVIEW_PR_NUMBER: "7",
@@ -246,7 +253,7 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
       assert(error instanceof Error);
       assert("code" in error && error.code === 1);
       assert("stderr" in error && typeof error.stderr === "string");
-      assert.match(error.stderr, /unknown built-in specialist/u);
+      assert.match(error.stderr, /unknown built-in checklist/u);
       assert("stdout" in error && error.stdout === "");
       return true;
     },
@@ -255,22 +262,23 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
 
 test("prepare-review CLI fails closed before staging or workspace cleanup on spoofed comment memory or missing GitHub coordinates", async (t) => {
   const root = await mkdtemp(
-    path.join(os.tmpdir(), "prepare-review-cli-guard-"),
+    path.join(os.tmpdir(), "prepare-review-cli-fail-"),
   );
   t.after(() => rm(root, { recursive: true, force: true }));
 
   const source = path.join(root, "source");
   const workspace = path.join(root, "workspace");
   const consumer = path.join(workspace, "consumer");
-  const builtinDir = path.join(workspace, "workflow", "reviewers");
+  const builtinDir = path.join(workspace, "workflow", "checklists");
   const homeDir = path.join(root, "home");
-  const stagingAgentsDir = path.join(root, "staging", "agents");
-  const manifestPath = path.join(root, "staging", "active-reviewers.json");
+  const stagingChecklistsDir = path.join(root, "staging", "checklists");
+  const indexPath = path.join(root, "staging", "checklists-index.md");
   const promptOutput = path.join(
     root,
     "staging",
     "repository-review-prompt.md",
   );
+  const diffSummaryOutput = path.join(root, "staging", "diff-summary.txt");
   const commentMemoryDir = path.join(root, "staging", "comment-memory");
 
   await mkdir(path.join(source, ".github", "agents"), { recursive: true });
@@ -305,7 +313,7 @@ test("prepare-review CLI fails closed before staging or workspace cleanup on spo
   await git(consumer, "checkout", "--quiet", baseSha);
   await mkdir(builtinDir, { recursive: true });
   await writeFile(
-    path.join(builtinDir, "correctness.agent.md"),
+    path.join(builtinDir, "correctness.md"),
     "---\ndescription: Built-in correctness.\n---\nCheck correctness.\n",
   );
 
@@ -329,14 +337,16 @@ test("prepare-review CLI fails closed before staging or workspace cleanup on spo
     consumer,
     "--workspace-root",
     workspace,
-    "--builtin-reviewers-dir",
+    "--builtin-checklists-dir",
     builtinDir,
-    "--staging-agents-dir",
-    stagingAgentsDir,
-    "--active-reviewers-manifest",
-    manifestPath,
+    "--staging-checklists-dir",
+    stagingChecklistsDir,
+    "--checklists-index",
+    indexPath,
     "--review-prompt-output",
     promptOutput,
+    "--diff-summary-output",
+    diffSummaryOutput,
     "--comment-memory-dir",
     commentMemoryDir,
   ];
@@ -365,7 +375,7 @@ test("prepare-review CLI fails closed before staging or workspace cleanup on spo
       return true;
     },
   );
-  await assert.rejects(readdir(stagingAgentsDir), { code: "ENOENT" });
+  await assert.rejects(readdir(stagingChecklistsDir), { code: "ENOENT" });
   assert.equal(
     await readFile(
       path.join(workspace, ".github", "agents", "keep.agent.md"),

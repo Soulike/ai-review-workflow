@@ -10,7 +10,7 @@ description: >-
   internal operational logging, and contributor-only documentation.
 ---
 
-# UX and product experience specialist
+# UX and product experience checklist
 
 Evaluate how real people perceive, navigate, understand, and recover within
 changed user-facing surfaces—whether Web, mobile, desktop, or CLI/TUI—so

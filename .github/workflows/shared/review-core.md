@@ -3,10 +3,6 @@ env:
   AI_REVIEW_REASONING_EFFORT: ${{ inputs.reasoning-effort }}
   DISABLE_TELEMETRY: "1"
 
-# Parallel specialist subagents share one AWF consecutive cache-miss streak;
-# 15 accommodates concurrent cold starts without disabling the guardrail.
-max-turn-cache-misses: 15
-
 tools:
   bash: [":*"]
   comment-memory:
@@ -71,12 +67,12 @@ pre-agent-steps:
       AI_REVIEW_MODEL: ${{ inputs.model }}
       AI_REVIEW_REASONING_EFFORT: ${{ inputs.reasoning-effort }}
       AI_REVIEW_PROMPT_PATH: ${{ inputs.review-prompt-path }}
-      AI_REVIEW_REVIEWERS_PATH: ${{ inputs.reviewers-path }}
-      AI_REVIEW_DISABLED_REVIEWERS: ${{ inputs.disabled-reviewers }}
+      AI_REVIEW_CHECKLISTS_PATH: ${{ inputs.checklists-path }}
+      AI_REVIEW_DISABLED_CHECKLISTS: ${{ inputs.disabled-checklists }}
       AI_REVIEW_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       AI_REVIEW_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       AI_REVIEW_PR_NUMBER: ${{ github.event.pull_request.number }}
-    run: node workflow/scripts/prepare-review.ts --repository-root consumer --workspace-root "$GITHUB_WORKSPACE" --builtin-reviewers-dir workflow/reviewers
+    run: node workflow/scripts/prepare-review.ts --repository-root consumer --workspace-root "$GITHUB_WORKSPACE" --builtin-checklists-dir workflow/checklists
   - name: Install latest review plugins
     env:
       COPILOT_GITHUB_TOKEN: ${{ github.token }}

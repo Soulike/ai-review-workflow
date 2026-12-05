@@ -1,5 +1,12 @@
 # Stateful pull-request review memory format, 2026-12-05
 
+> Historical note: This research note was written before
+> [ADR 0011](../adr/0011-use-single-reviewer-with-progressive-review-checklists.md)
+> replaced parallel specialist reviewers with a single **reviewer** and
+> progressive **review checklists**. The adapted architectural decision is
+> recorded in
+> [ADR 0012](../adr/0012-use-stateful-incremental-reviews-with-comment-memory.md).
+
 ## Question
 
 When transitioning `Soulike/ai-review-workflow` from stateless full review on

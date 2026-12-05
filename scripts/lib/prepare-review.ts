@@ -1,6 +1,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
+  prepareChecklists,
+  type ChecklistPreparationOptions,
+  type StagedChecklistsResult,
+} from "./checklists.ts";
+import {
   verifyAndCleanCommentMemory,
   type CommentMemoryVerificationResult,
 } from "./comment-memory.ts";
@@ -9,14 +14,10 @@ import {
   type ReviewSettings,
   type ReviewSettingsInput,
 } from "./review-settings.ts";
-import {
-  prepareSpecialists,
-  type SpecialistPreparationOptions,
-  type StagedSpecialistsResult,
-} from "./reviewers.ts";
 import type { ReviewTarget } from "./review-target.ts";
 
 const executeFile = promisify(execFile);
+const DIFF_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 export type PrepareReviewCommentMemoryOptions = {
   readonly repository: string;
@@ -25,12 +26,25 @@ export type PrepareReviewCommentMemoryOptions = {
 };
 
 export type PreparedReview = ReviewSettings & {
+  readonly diffSummary: string;
   readonly commentMemory: CommentMemoryVerificationResult;
 };
 
-export type PreparedReviewWithSpecialists = PreparedReview & {
-  readonly specialists: StagedSpecialistsResult;
+export type PreparedReviewWithChecklists = PreparedReview & {
+  readonly checklists: StagedChecklistsResult;
 };
+
+function formatDiffSummary(target: ReviewTarget, rawDiffStat: string): string {
+  const trimmed = rawDiffStat.trim();
+  return [
+    `Base SHA: ${target.baseSha}`,
+    `Head SHA: ${target.expectedHeadSha}`,
+    `Comparison: ${target.baseSha}..${target.expectedHeadSha}`,
+    "",
+    trimmed.length > 0 ? trimmed : "(no file changes)",
+    "",
+  ].join("\n");
+}
 
 export async function prepareReview(
   repositoryRoot: string,
@@ -45,20 +59,24 @@ export async function prepareReview(
   target: ReviewTarget,
   token: string,
   commentMemory: PrepareReviewCommentMemoryOptions,
-  specialists: SpecialistPreparationOptions,
-): Promise<PreparedReviewWithSpecialists>;
+  checklists: ChecklistPreparationOptions,
+): Promise<PreparedReviewWithChecklists>;
 export async function prepareReview(
   repositoryRoot: string,
   inputs: ReviewSettingsInput,
   target: ReviewTarget,
   token: string,
   commentMemory: PrepareReviewCommentMemoryOptions,
-  specialists?: SpecialistPreparationOptions,
-): Promise<PreparedReview | PreparedReviewWithSpecialists> {
+  checklists?: ChecklistPreparationOptions,
+): Promise<PreparedReview | PreparedReviewWithChecklists> {
   const settings = await loadReviewSettings(inputs, repositoryRoot);
   const git = async (...args: string[]) =>
-    (await executeFile("git", ["-C", repositoryRoot, ...args])).stdout.trim();
-  if ((await git("rev-parse", "HEAD")) !== target.baseSha) {
+    (
+      await executeFile("git", ["-C", repositoryRoot, ...args], {
+        maxBuffer: DIFF_MAX_BUFFER_BYTES,
+      })
+    ).stdout;
+  if ((await git("rev-parse", "HEAD")).trim() !== target.baseSha) {
     throw new Error("Consumer checkout is not the exact event base.");
   }
   const header = Buffer.from(`x-access-token:${token}`).toString("base64");
@@ -81,7 +99,9 @@ export async function prepareReview(
       },
     },
   );
-  if ((await git("rev-parse", "FETCH_HEAD")) !== target.expectedHeadSha) {
+  if (
+    (await git("rev-parse", "FETCH_HEAD")).trim() !== target.expectedHeadSha
+  ) {
     throw new Error(
       "Pull-request head changed before review; request a fresh run.",
     );
@@ -98,13 +118,23 @@ export async function prepareReview(
       ? { commentMemoryDir: commentMemory.commentMemoryDir }
       : {}),
   });
-  if (specialists === undefined) {
-    return { ...settings, commentMemory: verifiedCommentMemory };
-  }
-  const staged = await prepareSpecialists(repositoryRoot, specialists);
-  return {
+  const rawDiffStat = await git(
+    "-c",
+    "core.quotepath=false",
+    "diff",
+    "--stat=120",
+    "--summary",
+    target.baseSha,
+    target.expectedHeadSha,
+  );
+  const prepared: PreparedReview = {
     ...settings,
+    diffSummary: formatDiffSummary(target, rawDiffStat),
     commentMemory: verifiedCommentMemory,
-    specialists: staged,
   };
+  if (checklists === undefined) {
+    return prepared;
+  }
+  const staged = await prepareChecklists(repositoryRoot, checklists);
+  return { ...prepared, checklists: staged };
 }

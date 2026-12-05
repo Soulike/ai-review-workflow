@@ -1,7 +1,7 @@
 ---
 name: correctness-and-design
 description: >-
-  Generalist core specialist for all non-trivial changes. Reviews functional
+  Core baseline checklist for all non-trivial changes. Reviews functional
   correctness, control-flow and state invariants, edge cases, semantic
   regressions across the full affected responsibility, module boundaries,
   architectural fit, and library-vs-custom-code choices. Excludes runtime
@@ -11,7 +11,7 @@ description: >-
   mechanics, and standalone documentation or Agent-guidance audits.
 ---
 
-# Correctness and design specialist
+# Correctness and design checklist
 
 Evaluate whether the proposed implementation achieves the understood behavior
 correctly across the complete affected responsibility and fits the repository's
