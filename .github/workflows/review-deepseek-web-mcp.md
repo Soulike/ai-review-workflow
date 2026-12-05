@@ -11,16 +11,16 @@ on:
         required: false
         default: ""
         description: Optional Markdown review criteria from the exact event base.
-      reviewers-path:
+      checklists-path:
         type: string
         required: false
         default: ""
-        description: Optional repository-relative directory of specialist reviewer profiles from the exact event base.
-      disabled-reviewers:
+        description: Optional repository-relative directory of review checklists from the exact event base.
+      disabled-checklists:
         type: string
         required: false
         default: ""
-        description: Optional comma-separated list of built-in specialist reviewer identifiers to disable.
+        description: Optional comma-separated list of built-in review checklist identifiers to disable.
       model:
         type: string
         required: false

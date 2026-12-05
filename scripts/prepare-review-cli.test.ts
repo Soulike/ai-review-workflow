@@ -19,24 +19,25 @@ const entrypoint = fileURLToPath(
   new URL("./prepare-review.ts", import.meta.url),
 );
 
-test("prepare-review CLI wires env vars, stages specialists, writes default home hook config, and cleans workspace", async (t) => {
+test("prepare-review CLI wires env vars, stages checklists, writes diff summary and default home hook config, and cleans workspace", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "prepare-review-cli-"));
   t.after(() => rm(root, { recursive: true, force: true }));
 
   const source = path.join(root, "source");
   const workspace = path.join(root, "workspace");
   const consumer = path.join(workspace, "consumer");
-  const builtinDir = path.join(workspace, "workflow", "reviewers");
+  const builtinDir = path.join(workspace, "workflow", "checklists");
   const homeDir = path.join(root, "home");
-  const stagingAgentsDir = path.join(root, "staging", "agents");
-  const manifestPath = path.join(root, "staging", "active-reviewers.json");
+  const stagingChecklistsDir = path.join(root, "staging", "checklists");
+  const indexPath = path.join(root, "staging", "checklists-index.md");
   const promptOutput = path.join(
     root,
     "staging",
     "repository-review-prompt.md",
   );
+  const diffSummaryOutput = path.join(root, "staging", "diff-summary.txt");
 
-  await mkdir(path.join(source, "custom-reviewers"), { recursive: true });
+  await mkdir(path.join(source, "custom-checklists"), { recursive: true });
   await mkdir(path.join(source, ".github", "agents"), { recursive: true });
   await mkdir(homeDir, { recursive: true });
 
@@ -52,8 +53,8 @@ test("prepare-review CLI wires env vars, stages specialists, writes default home
     "Unrelated agent.\n",
   );
   await writeFile(
-    path.join(source, "custom-reviewers", "domain.agent.md"),
-    "---\ndescription: Custom domain specialist.\n---\nCheck custom domain.\n",
+    path.join(source, "custom-checklists", "domain.md"),
+    "---\ndescription: Custom domain checklist.\n---\nCheck custom domain.\n",
   );
   await git(source, "add", ".");
   await git(source, "commit", "-qm", "base");
@@ -72,11 +73,11 @@ test("prepare-review CLI wires env vars, stages specialists, writes default home
   await mkdir(builtinDir, { recursive: true });
 
   await writeFile(
-    path.join(builtinDir, "correctness.agent.md"),
+    path.join(builtinDir, "correctness.md"),
     "---\ndescription: Built-in correctness.\n---\nCheck correctness.\n",
   );
   await writeFile(
-    path.join(builtinDir, "frontend-web.agent.md"),
+    path.join(builtinDir, "frontend-web.md"),
     "---\ndescription: Built-in frontend.\n---\nCheck frontend.\n",
   );
 
@@ -88,14 +89,16 @@ test("prepare-review CLI wires env vars, stages specialists, writes default home
       consumer,
       "--workspace-root",
       workspace,
-      "--builtin-reviewers-dir",
+      "--builtin-checklists-dir",
       builtinDir,
-      "--staging-agents-dir",
-      stagingAgentsDir,
-      "--active-reviewers-manifest",
-      manifestPath,
+      "--staging-checklists-dir",
+      stagingChecklistsDir,
+      "--checklists-index",
+      indexPath,
       "--review-prompt-output",
       promptOutput,
+      "--diff-summary-output",
+      diffSummaryOutput,
     ],
     {
       env: {
@@ -103,8 +106,8 @@ test("prepare-review CLI wires env vars, stages specialists, writes default home
         HOME: homeDir,
         AI_REVIEW_REASONING_EFFORT: "high",
         AI_REVIEW_PROMPT_PATH: "review.md",
-        AI_REVIEW_REVIEWERS_PATH: "custom-reviewers",
-        AI_REVIEW_DISABLED_REVIEWERS: "frontend-web",
+        AI_REVIEW_CHECKLISTS_PATH: "custom-checklists",
+        AI_REVIEW_DISABLED_CHECKLISTS: "frontend-web",
         AI_REVIEW_BASE_SHA: baseSha,
         AI_REVIEW_HEAD_SHA: headSha,
         AI_REVIEW_PR_NUMBER: "7",
@@ -113,16 +116,20 @@ test("prepare-review CLI wires env vars, stages specialists, writes default home
     },
   );
 
-  assert.match(stdout, /staged 2 specialist reviewer/u);
+  assert.match(stdout, /staged 2 review checklist/u);
   assert.equal(await readFile(promptOutput, "utf8"), "CLI base prompt.\n");
-  assert.deepEqual((await readdir(stagingAgentsDir)).sort(), [
-    "correctness.agent.md",
-    "domain.agent.md",
+  const diffSummary = await readFile(diffSummaryOutput, "utf8");
+  assert.match(diffSummary, new RegExp(`Base SHA: ${baseSha}`, "u"));
+  assert.match(diffSummary, new RegExp(`Head SHA: ${headSha}`, "u"));
+  assert.match(diffSummary, /change\.txt/u);
+  assert.deepEqual((await readdir(stagingChecklistsDir)).sort(), [
+    "correctness.md",
+    "domain.md",
   ]);
-  assert.deepEqual(JSON.parse(await readFile(manifestPath, "utf8")), {
-    version: 1,
-    reviewers: ["correctness", "domain"],
-  });
+  const indexText = await readFile(indexPath, "utf8");
+  assert.match(indexText, /`correctness`/u);
+  assert.match(indexText, /`domain`/u);
+  assert.doesNotMatch(indexText, /frontend-web/u);
 
   // Verify default $HOME/.copilot/hooks/ai-review-guardrails.json was written
   const defaultHookConfig: unknown = JSON.parse(
@@ -148,7 +155,7 @@ test("prepare-review CLI wires env vars, stages specialists, writes default home
     "Unrelated agent.\n",
   );
 
-  // Invalid specialist setting reports clean error on stderr with exit code 1
+  // Invalid checklist setting reports clean error on stderr with exit code 1
   await assert.rejects(
     execute(
       process.execPath,
@@ -156,21 +163,23 @@ test("prepare-review CLI wires env vars, stages specialists, writes default home
         entrypoint,
         "--repository-root",
         consumer,
-        "--builtin-reviewers-dir",
+        "--builtin-checklists-dir",
         builtinDir,
-        "--staging-agents-dir",
-        stagingAgentsDir,
-        "--active-reviewers-manifest",
-        manifestPath,
+        "--staging-checklists-dir",
+        stagingChecklistsDir,
+        "--checklists-index",
+        indexPath,
         "--review-prompt-output",
         promptOutput,
+        "--diff-summary-output",
+        diffSummaryOutput,
       ],
       {
         env: {
           PATH: process.env.PATH ?? "",
           HOME: homeDir,
           AI_REVIEW_REASONING_EFFORT: "high",
-          AI_REVIEW_DISABLED_REVIEWERS: "unknown-builtin",
+          AI_REVIEW_DISABLED_CHECKLISTS: "unknown-builtin",
           AI_REVIEW_BASE_SHA: baseSha,
           AI_REVIEW_HEAD_SHA: headSha,
           AI_REVIEW_PR_NUMBER: "7",
@@ -182,7 +191,7 @@ test("prepare-review CLI wires env vars, stages specialists, writes default home
       assert(error instanceof Error);
       assert("code" in error && error.code === 1);
       assert("stderr" in error && typeof error.stderr === "string");
-      assert.match(error.stderr, /unknown built-in specialist/u);
+      assert.match(error.stderr, /unknown built-in checklist/u);
       assert("stdout" in error && error.stdout === "");
       return true;
     },

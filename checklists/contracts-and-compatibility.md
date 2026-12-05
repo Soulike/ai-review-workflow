@@ -10,7 +10,7 @@ description: >-
   ergonomics, and prose-only documentation edits.
 ---
 
-# Contracts and compatibility specialist
+# Contracts and compatibility checklist
 
 Evaluate whether public, cross-process, persisted, and tool/protocol interfaces
 remain clear, consistent, backward- and forward-compatible where expected, and

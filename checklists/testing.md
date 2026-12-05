@@ -9,7 +9,7 @@ description: >-
   runtime performance tuning, and CI runner scheduling.
 ---
 
-# Testing specialist
+# Testing checklist
 
 Evaluate whether the pull request provides honest, durable automated protection
 for changed observable behavior and whether new or edited tests actually fail

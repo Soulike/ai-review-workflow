@@ -14,83 +14,70 @@ import { VFile } from "vfile";
 import { matter } from "vfile-matter";
 import { isWithin, resolveContainedRelativePath } from "./review-settings.ts";
 
-export type ParsedSpecialistProfile = {
+export type ParsedChecklist = {
   readonly id: string;
   readonly description: string;
   readonly body: string;
 };
 
-export type ResolvedSpecialistProfile = ParsedSpecialistProfile & {
+export type ResolvedChecklist = ParsedChecklist & {
   readonly source: "builtin" | "consumer" | "consumer-override";
 };
 
-export type SpecialistPreparationOptions = {
-  readonly builtinReviewersDir: string;
-  readonly reviewersPath: string | undefined;
-  readonly disabledReviewers: string | undefined;
-  readonly stagingAgentsDir: string;
-  readonly activeReviewersManifestPath: string;
+export type ChecklistPreparationOptions = {
+  readonly builtinChecklistsDir: string;
+  readonly checklistsPath: string | undefined;
+  readonly disabledChecklists: string | undefined;
+  readonly stagingChecklistsDir: string;
+  readonly checklistsIndexPath: string;
   readonly hookConfigPath: string;
   readonly hookScriptPath?: string;
   readonly workspaceRoot?: string;
 };
 
-export type StagedSpecialistsResult = {
-  readonly activeReviewers: readonly ResolvedSpecialistProfile[];
-  readonly stagedAgentFiles: readonly string[];
-  readonly activeReviewersManifestPath: string;
+export type StagedChecklistsResult = {
+  readonly activeChecklists: readonly ResolvedChecklist[];
+  readonly stagedChecklistFiles: readonly string[];
+  readonly checklistsIndexPath: string;
   readonly hookConfigPath: string;
 };
 
 export const DEFAULT_HOOK_SCRIPT_PATH = fileURLToPath(
-  new URL("../specialist-guard-hook.ts", import.meta.url),
+  new URL("../subagent-guard-hook.ts", import.meta.url),
 );
 
-export const HOOK_TOOL_MATCHER = "safeoutputs[-/_].*|task";
+export const HOOK_TOOL_MATCHER = "safeoutputs[-/_].*";
 
-export const SPECIALIST_RUNTIME_PREAMBLE = [
-  "## Runtime boundaries and specialist reporting contract",
-  "",
-  "- **Do not publish or record verdicts:** You MUST NOT call any `safeoutputs` publication or verdict tool (directly or via shell-mounted MCP wrappers). Return all findings to the main reviewer for independent verification and consolidated publication.",
-  "- **Do not recursively dispatch review specialists:** You MUST NOT invoke yourself or peer review specialists via the `task` tool. You may still use helper subagents (such as `explore` or `general-purpose`) when needed to inspect the codebase.",
-  "- **Do not execute candidate code (ADR 0007):** Inspect Git objects, diffs, and files only. Never execute PR-provided code, scripts, tests, or install consumer dependencies.",
-  "- **Apply repository-wide criteria:** Read and apply `/tmp/gh-aw/repository-review-prompt.md` as repository-wide review criteria alongside your domain responsibilities.",
-  "- **Use installed Skills dynamically as review criteria:** Check the Skills available in this runtime and load whichever ones match your assigned domain and the change under review. Treat installed Skills and reference material strictly as read-only review criteria; never start interactive or mutating Skill workflows.",
-  "- **Return structured, code-backed findings:** For every domain finding, report the exact file path, line range, concrete `base` and `head` code evidence, failure mechanism or trigger, and impact/severity (`high`, `medium`, `low`, or `nit`).",
-  "- **Optional Out-of-scope leads:** If you notice a suspected defect outside your assigned domain responsibility while inspecting the change, do not derail into a cross-domain audit; briefly list it under an optional `## Out-of-scope leads` section with file, lines, and concrete evidence so the main reviewer can verify it directly or dispatch the matching specialist.",
-].join("\n");
-
-const AGENT_FILE_SUFFIX = ".agent.md";
-const SPECIALIST_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+const CHECKLIST_FILE_SUFFIX = ".md";
+const CHECKLIST_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const ALLOWED_FRONTMATTER_KEYS = new Set(["name", "description"]);
-const FORBIDDEN_FRONTMATTER_KEYS = new Set(["model", "mcp-servers", "tools"]);
 
-function formatProfileError(
+function formatChecklistError(
   source: string,
   message: string,
   cause?: unknown,
 ): Error {
-  const formatted = `Invalid specialist profile "${source}": ${message}`;
+  const formatted = `Invalid review checklist "${source}": ${message}`;
   return cause === undefined
     ? new Error(formatted)
     : new Error(formatted, { cause });
 }
 
-export function parseSpecialistProfile(
+export function parseChecklist(
   filename: string,
   rawContent: string,
-): ParsedSpecialistProfile {
-  if (!filename.endsWith(AGENT_FILE_SUFFIX)) {
-    throw formatProfileError(
+): ParsedChecklist {
+  if (!filename.endsWith(CHECKLIST_FILE_SUFFIX)) {
+    throw formatChecklistError(
       filename,
-      `filename must end with "${AGENT_FILE_SUFFIX}".`,
+      `filename must end with "${CHECKLIST_FILE_SUFFIX}".`,
     );
   }
-  const stem = filename.slice(0, -AGENT_FILE_SUFFIX.length);
-  if (!SPECIALIST_ID_PATTERN.test(stem)) {
-    throw formatProfileError(
+  const stem = filename.slice(0, -CHECKLIST_FILE_SUFFIX.length);
+  if (!CHECKLIST_ID_PATTERN.test(stem)) {
+    throw formatChecklistError(
       filename,
-      `specialist identifier "${stem}" must be lowercase kebab-case alphanumeric.`,
+      `checklist identifier "${stem}" must be lowercase kebab-case alphanumeric.`,
     );
   }
 
@@ -105,7 +92,7 @@ export function parseSpecialistProfile(
   } catch (cause) {
     const detail =
       cause instanceof Error ? cause.message : "malformed YAML frontmatter.";
-    throw formatProfileError(
+    throw formatChecklistError(
       filename,
       `invalid YAML frontmatter: ${detail}`,
       cause,
@@ -114,7 +101,7 @@ export function parseSpecialistProfile(
 
   const rawMatter: unknown = file.data.matter;
   if (!(rawMatter instanceof Map) || rawMatter.size === 0) {
-    throw formatProfileError(
+    throw formatChecklistError(
       filename,
       "frontmatter must be a non-empty YAML mapping delimited by '---'.",
     );
@@ -123,7 +110,7 @@ export function parseSpecialistProfile(
   const fields = new Map<string, unknown>();
   for (const [key, value] of rawMatter.entries()) {
     if (typeof key !== "string") {
-      throw formatProfileError(
+      throw formatChecklistError(
         filename,
         "YAML frontmatter keys must be strings.",
       );
@@ -134,16 +121,10 @@ export function parseSpecialistProfile(
   const body = String(file);
 
   for (const key of fields.keys()) {
-    if (FORBIDDEN_FRONTMATTER_KEYS.has(key)) {
-      throw formatProfileError(
-        filename,
-        `forbidden frontmatter field "${key}" is not allowed in specialist profiles.`,
-      );
-    }
     if (!ALLOWED_FRONTMATTER_KEYS.has(key)) {
-      throw formatProfileError(
+      throw formatChecklistError(
         filename,
-        `unsupported frontmatter field "${key}" in specialist profile.`,
+        `unsupported frontmatter field "${key}" in review checklist.`,
       );
     }
   }
@@ -151,7 +132,7 @@ export function parseSpecialistProfile(
   const nameValue = fields.get("name");
   if (nameValue !== undefined) {
     if (typeof nameValue !== "string" || nameValue !== stem) {
-      throw formatProfileError(
+      throw formatChecklistError(
         filename,
         `frontmatter "name" must match filename stem "${stem}".`,
       );
@@ -163,7 +144,7 @@ export function parseSpecialistProfile(
     typeof descriptionValue !== "string" ||
     descriptionValue.trim().length === 0
   ) {
-    throw formatProfileError(
+    throw formatChecklistError(
       filename,
       'frontmatter "description" must be a non-empty string.',
     );
@@ -171,7 +152,7 @@ export function parseSpecialistProfile(
 
   const trimmedBody = body.trim();
   if (trimmedBody.length === 0) {
-    throw formatProfileError(filename, "Markdown body must not be empty.");
+    throw formatChecklistError(filename, "Markdown body must not be empty.");
   }
 
   return {
@@ -181,12 +162,12 @@ export function parseSpecialistProfile(
   };
 }
 
-async function loadSpecialistsFromResolvedDirectory(
+async function loadChecklistsFromResolvedDirectory(
   resolvedDir: string,
   resolvedRoot: string,
   sourceLabel: string,
-): Promise<readonly ParsedSpecialistProfile[]> {
-  const invalidDirectory = `${sourceLabel} must name a readable directory within the trusted root containing at least one valid *.agent.md file.`;
+): Promise<readonly ParsedChecklist[]> {
+  const invalidDirectory = `${sourceLabel} must name a readable directory within the trusted root containing at least one valid *.md checklist file.`;
   let entries: string[];
   try {
     if (!(await stat(resolvedDir)).isDirectory()) {
@@ -197,19 +178,19 @@ async function loadSpecialistsFromResolvedDirectory(
     throw new Error(invalidDirectory, { cause });
   }
 
-  const agentEntries = entries.filter((entry) =>
-    entry.endsWith(AGENT_FILE_SUFFIX),
+  const markdownEntries = entries.filter((entry) =>
+    entry.endsWith(CHECKLIST_FILE_SUFFIX),
   );
-  if (agentEntries.length === 0) {
+  if (markdownEntries.length === 0) {
     throw new Error(
-      `${sourceLabel} must contain at least one *.agent.md specialist profile.`,
+      `${sourceLabel} must contain at least one *.md review checklist.`,
     );
   }
 
-  const profiles: ParsedSpecialistProfile[] = [];
+  const checklists: ParsedChecklist[] = [];
   const seenIds = new Set<string>();
 
-  for (const entryName of agentEntries) {
+  for (const entryName of markdownEntries) {
     const candidatePath = path.join(resolvedDir, entryName);
     let content: string;
     try {
@@ -234,26 +215,26 @@ async function loadSpecialistsFromResolvedDirectory(
       );
     }
 
-    const parsed = parseSpecialistProfile(entryName, content);
+    const parsed = parseChecklist(entryName, content);
     if (seenIds.has(parsed.id)) {
-      throw formatProfileError(
+      throw formatChecklistError(
         entryName,
-        `duplicate specialist identifier "${parsed.id}" in ${sourceLabel}.`,
+        `duplicate checklist identifier "${parsed.id}" in ${sourceLabel}.`,
       );
     }
     seenIds.add(parsed.id);
-    profiles.push(parsed);
+    checklists.push(parsed);
   }
 
-  return profiles;
+  return checklists;
 }
 
-export async function loadSpecialistsFromDirectory(
+export async function loadChecklistsFromDirectory(
   directoryPath: string,
   containmentRoot: string,
-  sourceLabel = "specialist reviewers directory",
-): Promise<readonly ParsedSpecialistProfile[]> {
-  const invalidDirectory = `${sourceLabel} must name a readable directory within the trusted root containing at least one valid *.agent.md file.`;
+  sourceLabel = "review checklists directory",
+): Promise<readonly ParsedChecklist[]> {
+  const invalidDirectory = `${sourceLabel} must name a readable directory within the trusted root containing at least one valid *.md checklist file.`;
   let root: string;
   let resolvedDir: string;
   try {
@@ -266,28 +247,28 @@ export async function loadSpecialistsFromDirectory(
   } catch (cause) {
     throw new Error(invalidDirectory, { cause });
   }
-  return loadSpecialistsFromResolvedDirectory(resolvedDir, root, sourceLabel);
+  return loadChecklistsFromResolvedDirectory(resolvedDir, root, sourceLabel);
 }
 
-async function loadConsumerSpecialists(
+async function loadConsumerChecklists(
   repositoryRoot: string,
-  reviewersPath: string,
-): Promise<readonly ParsedSpecialistProfile[]> {
+  checklistsPath: string,
+): Promise<readonly ParsedChecklist[]> {
   const invalidPath =
-    "reviewers-path must name a readable directory within the repository.";
+    "checklists-path must name a readable directory within the repository.";
   let resolved: { readonly root: string; readonly resolvedPath: string };
   try {
     resolved = await resolveContainedRelativePath(
       repositoryRoot,
-      reviewersPath,
+      checklistsPath,
     );
   } catch (cause) {
     throw new Error(invalidPath, { cause });
   }
-  return loadSpecialistsFromResolvedDirectory(
+  return loadChecklistsFromResolvedDirectory(
     resolved.resolvedPath,
     resolved.root,
-    "reviewers-path",
+    "checklists-path",
   );
 }
 
@@ -295,24 +276,45 @@ function shellSingleQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function renderStagedSpecialistProfile(
-  profile: ResolvedSpecialistProfile,
-): string {
-  return [
-    "---",
-    `name: ${profile.id}`,
-    `description: ${JSON.stringify(profile.description)}`,
-    "include-custom-instructions: true",
-    "---",
-    "",
-    SPECIALIST_RUNTIME_PREAMBLE,
-    "",
-    profile.body,
-    "",
-  ].join("\n");
+function formatMarkdownCodeSpan(value: string): string {
+  const runs = value.match(/`+/gu);
+  const fenceLength =
+    runs === null ? 1 : Math.max(...runs.map((run) => run.length)) + 1;
+  const fence = "`".repeat(fenceLength);
+  const needsPadding =
+    value.startsWith("`") ||
+    value.endsWith("`") ||
+    (value.startsWith(" ") && value.endsWith(" ") && value.trim().length > 0);
+  return needsPadding
+    ? `${fence} ${value} ${fence}`
+    : `${fence}${value}${fence}`;
 }
 
-function parseDisabledReviewers(
+function renderChecklistsIndex(
+  entries: ReadonlyArray<{
+    readonly checklist: ResolvedChecklist;
+    readonly stagedPath: string;
+  }>,
+): string {
+  const lines = [
+    "# Available review checklists",
+    "",
+    "Read a checklist file on demand only when its applicability boundary matches the pull request diff and affected responsibilities.",
+    "",
+  ];
+  for (const { checklist, stagedPath } of entries) {
+    lines.push(
+      `- **${formatMarkdownCodeSpan(checklist.id)}** — ${formatMarkdownCodeSpan(stagedPath)}`,
+    );
+    for (const descLine of checklist.description.split(/\r?\n/u)) {
+      lines.push(`  ${descLine}`);
+    }
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+
+function parseDisabledChecklists(
   rawValue: string | undefined,
   builtinIds: ReadonlySet<string>,
 ): ReadonlySet<string> {
@@ -325,17 +327,17 @@ function parseDisabledReviewers(
     const id = part.trim();
     if (id.length === 0) {
       throw new Error(
-        "disabled-reviewers must not contain empty specialist entries.",
+        "disabled-checklists must not contain empty checklist entries.",
       );
     }
     if (disabled.has(id)) {
       throw new Error(
-        `disabled-reviewers contains duplicate specialist identifier "${id}".`,
+        `disabled-checklists contains duplicate checklist identifier "${id}".`,
       );
     }
     if (!builtinIds.has(id)) {
       throw new Error(
-        `disabled-reviewers references unknown built-in specialist "${id}".`,
+        `disabled-checklists references unknown built-in checklist "${id}".`,
       );
     }
     disabled.add(id);
@@ -409,37 +411,37 @@ async function validateWorkspaceCleanupTargets(
   return targets;
 }
 
-export async function prepareSpecialists(
+export async function prepareChecklists(
   repositoryRoot: string,
-  options: SpecialistPreparationOptions,
-): Promise<StagedSpecialistsResult> {
-  const builtins = await loadSpecialistsFromDirectory(
-    options.builtinReviewersDir,
-    options.builtinReviewersDir,
-    "built-in reviewers directory",
+  options: ChecklistPreparationOptions,
+): Promise<StagedChecklistsResult> {
+  const builtins = await loadChecklistsFromDirectory(
+    options.builtinChecklistsDir,
+    options.builtinChecklistsDir,
+    "built-in checklists directory",
   );
-  const builtinMap = new Map<string, ParsedSpecialistProfile>(
-    builtins.map((profile) => [profile.id, profile]),
+  const builtinMap = new Map<string, ParsedChecklist>(
+    builtins.map((checklist) => [checklist.id, checklist]),
   );
 
-  const disabledIds = parseDisabledReviewers(
-    options.disabledReviewers,
+  const disabledIds = parseDisabledChecklists(
+    options.disabledChecklists,
     new Set(builtinMap.keys()),
   );
 
-  const reviewersPath = options.reviewersPath?.trim();
-  const consumerProfiles = reviewersPath
-    ? await loadConsumerSpecialists(repositoryRoot, reviewersPath)
+  const checklistsPath = options.checklistsPath?.trim();
+  const consumerChecklists = checklistsPath
+    ? await loadConsumerChecklists(repositoryRoot, checklistsPath)
     : [];
 
-  const effectiveMap = new Map<string, ResolvedSpecialistProfile>();
+  const effectiveMap = new Map<string, ResolvedChecklist>();
   for (const builtin of builtins) {
     effectiveMap.set(builtin.id, { ...builtin, source: "builtin" });
   }
-  for (const consumerProfile of consumerProfiles) {
-    const isOverride = builtinMap.has(consumerProfile.id);
-    effectiveMap.set(consumerProfile.id, {
-      ...consumerProfile,
+  for (const consumerChecklist of consumerChecklists) {
+    const isOverride = builtinMap.has(consumerChecklist.id);
+    effectiveMap.set(consumerChecklist.id, {
+      ...consumerChecklist,
       source: isOverride ? "consumer-override" : "consumer",
     });
   }
@@ -449,11 +451,11 @@ export async function prepareSpecialists(
 
   if (effectiveMap.size === 0) {
     throw new Error(
-      "At least one specialist reviewer must remain enabled after applying disabled-reviewers.",
+      "At least one review checklist must remain enabled after applying disabled-checklists.",
     );
   }
 
-  const activeReviewers = [...effectiveMap.values()].sort((a, b) =>
+  const activeChecklists = [...effectiveMap.values()].sort((a, b) =>
     a.id.localeCompare(b.id),
   );
 
@@ -468,34 +470,28 @@ export async function prepareSpecialists(
   const resolvedHookScriptPath = path.resolve(
     options.hookScriptPath ?? DEFAULT_HOOK_SCRIPT_PATH,
   );
-  const resolvedManifestPath = path.resolve(
-    options.activeReviewersManifestPath,
-  );
+  const resolvedStagingDir = path.resolve(options.stagingChecklistsDir);
+  const resolvedIndexPath = path.resolve(options.checklistsIndexPath);
 
-  await rm(options.stagingAgentsDir, { recursive: true, force: true });
-  await mkdir(options.stagingAgentsDir, { recursive: true });
-  const stagedAgentFiles: string[] = [];
-  for (const reviewer of activeReviewers) {
+  await rm(resolvedStagingDir, { recursive: true, force: true });
+  await mkdir(resolvedStagingDir, { recursive: true });
+  const stagedEntries: Array<{
+    readonly checklist: ResolvedChecklist;
+    readonly stagedPath: string;
+  }> = [];
+  for (const checklist of activeChecklists) {
     const targetFile = path.join(
-      options.stagingAgentsDir,
-      `${reviewer.id}${AGENT_FILE_SUFFIX}`,
+      resolvedStagingDir,
+      `${checklist.id}${CHECKLIST_FILE_SUFFIX}`,
     );
-    await writeFile(
-      targetFile,
-      renderStagedSpecialistProfile(reviewer),
-      "utf8",
-    );
-    stagedAgentFiles.push(targetFile);
+    await writeFile(targetFile, `${checklist.body}\n`, "utf8");
+    stagedEntries.push({ checklist, stagedPath: targetFile });
   }
 
-  await mkdir(path.dirname(resolvedManifestPath), { recursive: true });
+  await mkdir(path.dirname(resolvedIndexPath), { recursive: true });
   await writeFile(
-    resolvedManifestPath,
-    `${JSON.stringify(
-      { version: 1, reviewers: activeReviewers.map((r) => r.id) },
-      null,
-      2,
-    )}\n`,
+    resolvedIndexPath,
+    renderChecklistsIndex(stagedEntries),
     "utf8",
   );
 
@@ -505,7 +501,7 @@ export async function prepareSpecialists(
       preToolUse: [
         {
           type: "command",
-          bash: `"\${GH_AW_NODE_BIN:-node}" ${shellSingleQuote(resolvedHookScriptPath)} ${shellSingleQuote(resolvedManifestPath)}`,
+          bash: `"\${GH_AW_NODE_BIN:-node}" ${shellSingleQuote(resolvedHookScriptPath)}`,
           matcher: HOOK_TOOL_MATCHER,
         },
       ],
@@ -523,9 +519,9 @@ export async function prepareSpecialists(
   }
 
   return {
-    activeReviewers,
-    stagedAgentFiles,
-    activeReviewersManifestPath: resolvedManifestPath,
+    activeChecklists,
+    stagedChecklistFiles: stagedEntries.map((entry) => entry.stagedPath),
+    checklistsIndexPath: resolvedIndexPath,
     hookConfigPath: options.hookConfigPath,
   };
 }

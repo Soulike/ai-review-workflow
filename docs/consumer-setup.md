@@ -17,10 +17,10 @@ error behavior, or schemas:
   [`.github/workflows/ai-review.yml`](../.github/workflows/ai-review.yml)
 - Input validation (`reasoning-effort`, `review-prompt-path`) and containment:
   [`scripts/lib/review-settings.ts`](../scripts/lib/review-settings.ts)
-- Built-in specialist IDs and applicability boundaries:
-  [`reviewers/`](../reviewers/)
-- Specialist loading, `reviewers-path` / `disabled-reviewers` validation:
-  [`scripts/lib/reviewers.ts`](../scripts/lib/reviewers.ts)
+- Built-in review checklist IDs and applicability boundaries:
+  [`checklists/`](../checklists/)
+- Checklist loading, `checklists-path` / `disabled-checklists` validation:
+  [`scripts/lib/checklists.ts`](../scripts/lib/checklists.ts)
 - Search secret routing and gate checks:
   [`scripts/lib/search-mcp.ts`](../scripts/lib/search-mcp.ts),
   [`scripts/engine-gate.ts`](../scripts/engine-gate.ts),
@@ -97,37 +97,36 @@ jobs:
       DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
 ```
 
-## Configure inputs, criteria, and specialists
+## Configure inputs, criteria, and checklists
 
 Pass optional `with` inputs defined in [`.github/workflows/ai-review.yml`](../.github/workflows/ai-review.yml)
-(such as `model`, `review-prompt-path`, `reviewers-path`, `disabled-reviewers`,
-and `network_allowed`, using literals or `vars.*`):
+(such as `model`, `review-prompt-path`, `checklists-path`,
+`disabled-checklists`, and `network_allowed`, using literals or `vars.*`):
 
 - **`base`-only evaluation rule:** Consumer instructions, `review-prompt-path`,
-  and `reviewers-path` are always read from the PR event's `base` commit, never
+  and `checklists-path` are always read from the PR event's `base` commit, never
   the proposed `head`. Land updates on your default branch before relying on
   them. Both paths must be relative and resolve inside the repo after symlinks.
 - **`review-prompt-path`:** `.md`/`.markdown` repository-wide baseline criteria
-  only. Do not prescribe output formatting or ask reviewers to run candidate
-  tests, edit code, or merge; it cannot override execution, safety, or gate
-  rules.
+  only. Do not prescribe output formatting or ask the **reviewer** to run
+  candidate tests, edit code, or merge; it cannot override execution, safety, or
+  gate rules.
 - **Output and verdict contract:** Completed reviews publish inline comments
   and one consolidated `COMMENT` review in the PR description's main language
-  (English fallback) in a single reviewer voice (no per-comment specialist
-  attribution). Review prose does not replace human approval; the **review
-  gate** reads a separate structured **review verdict** (`approved`, or
-  `needs-change` when `high`/`medium` findings exist).
-- **`reviewers-path` and `disabled-reviewers`:** Active specialists resolve as
-  built-ins ([`reviewers/`](../reviewers/)) → `reviewers-path` additions and
-  same-ID overrides → `disabled-reviewers` removals (at least one specialist
-  must remain enabled; disabling `correctness-and-design` risks zero-match
-  fallback to the **main reviewer**). Only `*.agent.md` files under
-  `reviewers-path` are loaded (`.github/agents` and `.claude/agents` are not
-  auto-discovered). Each profile allows only `description` (used for semantic dispatch)
-  and optional matching `name`; `model`, `mcp-servers`, `tools`, or extra keys
-  fail setup (specialists inherit the run's model and tools). Accounting tracks
-  per-specialist `reported`/`adopted` counts alongside deduplicated totals, and
-  unrecovered specialist failures fail the gate as incomplete.
+  (English fallback) in one coherent voice, with a compact footer listing
+  applied **review checklists**. Review prose does not replace human approval;
+  the **review gate** reads a separate structured **review verdict**
+  (`approved`, or `needs-change` when `high`/`medium` findings exist).
+- **`checklists-path` and `disabled-checklists`:** Active **review checklists**
+  resolve as built-ins ([`checklists/`](../checklists/)) → `checklists-path`
+  additions and same-ID overrides → `disabled-checklists` removals (at least one
+  checklist must remain enabled; disabling `correctness-and-design` risks
+  zero-match fallback to general review). Every `*.md` file under
+  `checklists-path` is validated fail-closed with a lowercase kebab-case stem
+  as its identifier (`.github/agents` and `.claude/agents` are not loaded).
+  Each checklist allows only required `description` (applicability and exclusion
+  boundary used for on-demand semantic selection) and optional matching `name`;
+  unknown keys fail setup.
 
   ```markdown
   ---
@@ -137,7 +136,7 @@ and `network_allowed`, using literals or `vars.*`):
     calculations change. Excludes UI layout and general HTTP routing.
   ---
 
-  # Billing invariants specialist
+  # Billing invariants checklist
 
   Check integer minor-unit arithmetic, idempotent charge keys, and refund bounds.
   ```
@@ -149,7 +148,7 @@ and `network_allowed`, using literals or `vars.*`):
 ## Verify and require the gate
 
 An introducing PR cannot verify a new `pull_request_target` workflow. After the
-caller and any configured prompt/specialist files reach the default branch:
+caller and any configured prompt/checklist files reach the default branch:
 
 1. Trigger a supported event on a fresh ready PR and confirm the Actions run
    succeeds end-to-end (plus **Settings → Actions → Policy insights** for
@@ -170,10 +169,9 @@ comments on rerun; trigger a new PR event to review a new head.
   alone cannot pass it.
 - **Model unavailable or substituted:** Choose a model available to Copilot CLI
   in Actions (or `auto`) on the default branch and trigger a fresh PR event.
-- **Failed stages or unrecovered specialist failure/timeout:** Inspect logs, fix
-  the cause, and use **Re-run failed jobs**. Re-running only `AI review gate`
-  rechecks the existing outcome without re-running upstream stages or
-  republishing.
+- **Failed stages or incomplete review:** Inspect logs, fix the cause, and use
+  **Re-run failed jobs**. Re-running only `AI review gate` rechecks the
+  existing outcome without re-running upstream stages or republishing.
 - **Expired or conflicting artifacts:** Verdict artifacts expire after **30
   days**; use **Re-run all jobs**.
 - **Broken upstream `@main`:** Report the run URL and workflow SHA; follow admin

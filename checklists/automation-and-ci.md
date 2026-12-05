@@ -9,7 +9,7 @@ description: >-
   audits, test-suite effectiveness, and general project documentation.
 ---
 
-# Automation and CI specialist
+# Automation and CI checklist
 
 Evaluate CI/CD pipelines, GitHub Actions and `gh-aw` workflows, and build or
 release automation for outcome integrity, least-privilege configuration,
