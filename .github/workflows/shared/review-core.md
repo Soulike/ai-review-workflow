@@ -13,7 +13,6 @@ tools:
     memory-id: ai-review-state
     max: 1
     target: triggering
-    github-token: ${{ secrets.GITHUB_TOKEN }}
   github:
     mode: local
     read-only: true
