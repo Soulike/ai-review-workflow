@@ -1,6 +1,10 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
+  verifyAndCleanCommentMemory,
+  type CommentMemoryVerificationResult,
+} from "./comment-memory.ts";
+import {
   loadReviewSettings,
   type ReviewSettings,
   type ReviewSettingsInput,
@@ -14,7 +18,17 @@ import type { ReviewTarget } from "./review-target.ts";
 
 const executeFile = promisify(execFile);
 
-export type PreparedReviewWithSpecialists = ReviewSettings & {
+export type PrepareReviewCommentMemoryOptions = {
+  readonly repository: string;
+  readonly apiBaseUrl?: string;
+  readonly commentMemoryDir?: string;
+};
+
+export type PreparedReview = ReviewSettings & {
+  readonly commentMemory: CommentMemoryVerificationResult;
+};
+
+export type PreparedReviewWithSpecialists = PreparedReview & {
   readonly specialists: StagedSpecialistsResult;
 };
 
@@ -23,12 +37,14 @@ export async function prepareReview(
   inputs: ReviewSettingsInput,
   target: ReviewTarget,
   token: string,
-): Promise<ReviewSettings>;
+  commentMemory: PrepareReviewCommentMemoryOptions,
+): Promise<PreparedReview>;
 export async function prepareReview(
   repositoryRoot: string,
   inputs: ReviewSettingsInput,
   target: ReviewTarget,
   token: string,
+  commentMemory: PrepareReviewCommentMemoryOptions,
   specialists: SpecialistPreparationOptions,
 ): Promise<PreparedReviewWithSpecialists>;
 export async function prepareReview(
@@ -36,8 +52,9 @@ export async function prepareReview(
   inputs: ReviewSettingsInput,
   target: ReviewTarget,
   token: string,
+  commentMemory: PrepareReviewCommentMemoryOptions,
   specialists?: SpecialistPreparationOptions,
-): Promise<ReviewSettings | PreparedReviewWithSpecialists> {
+): Promise<PreparedReview | PreparedReviewWithSpecialists> {
   const settings = await loadReviewSettings(inputs, repositoryRoot);
   const git = async (...args: string[]) =>
     (await executeFile("git", ["-C", repositoryRoot, ...args])).stdout.trim();
@@ -70,9 +87,24 @@ export async function prepareReview(
     );
   }
   await git("cat-file", "-e", `${target.expectedHeadSha}^{commit}`);
+  const verifiedCommentMemory = await verifyAndCleanCommentMemory({
+    repository: commentMemory.repository,
+    prNumber: target.prNumber,
+    token,
+    ...(commentMemory.apiBaseUrl !== undefined
+      ? { apiBaseUrl: commentMemory.apiBaseUrl }
+      : {}),
+    ...(commentMemory.commentMemoryDir !== undefined
+      ? { commentMemoryDir: commentMemory.commentMemoryDir }
+      : {}),
+  });
   if (specialists === undefined) {
-    return settings;
+    return { ...settings, commentMemory: verifiedCommentMemory };
   }
   const staged = await prepareSpecialists(repositoryRoot, specialists);
-  return { ...settings, specialists: staged };
+  return {
+    ...settings,
+    commentMemory: verifiedCommentMemory,
+    specialists: staged,
+  };
 }

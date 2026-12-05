@@ -8,6 +8,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -19,7 +20,27 @@ const entrypoint = fileURLToPath(
   new URL("./prepare-review.ts", import.meta.url),
 );
 
-test("prepare-review CLI wires env vars, stages specialists, writes default home hook config, and cleans workspace", async (t) => {
+async function startGitHubApiServer(
+  t: test.TestContext,
+  handler: (req: http.IncomingMessage, res: http.ServerResponse) => void,
+): Promise<string> {
+  const server = http.createServer(handler);
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const address = server.address();
+  assert(address !== null && typeof address === "object");
+  t.after(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      }),
+  );
+  return `http://127.0.0.1:${address.port}`;
+}
+
+test("prepare-review CLI wires env vars, verifies and cleans comment memory, stages specialists, writes hook config, and cleans workspace", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "prepare-review-cli-"));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -35,10 +56,42 @@ test("prepare-review CLI wires env vars, stages specialists, writes default home
     "staging",
     "repository-review-prompt.md",
   );
+  const commentMemoryDir = path.join(root, "staging", "comment-memory");
 
   await mkdir(path.join(source, "custom-reviewers"), { recursive: true });
   await mkdir(path.join(source, ".github", "agents"), { recursive: true });
   await mkdir(homeDir, { recursive: true });
+  await mkdir(commentMemoryDir, { recursive: true });
+
+  const stateContent = "# AI Review State\n\n## Baseline\n- round: 1\n";
+  await writeFile(
+    path.join(commentMemoryDir, "ai-review-state.md"),
+    `${stateContent}\n`,
+  );
+  await writeFile(
+    path.join(commentMemoryDir, "other-bot.md"),
+    "other workflow state\n",
+  );
+
+  const apiBaseUrl = await startGitHubApiServer(t, (_req, res) => {
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+    res.end(
+      JSON.stringify([
+        {
+          id: 501,
+          html_url: "https://github.com/octo/cli/pull/7#issuecomment-501",
+          user: { login: "github-actions[bot]", type: "Bot" },
+          body: [
+            "### Comment Memory",
+            "``````gh-aw-comment-memory:ai-review-state",
+            stateContent.trim(),
+            "``````",
+            "<!-- gh-aw-agentic-workflow: AI Review -->",
+          ].join("\n"),
+        },
+      ]),
+    );
+  });
 
   const git = async (cwd: string, ...args: string[]) =>
     (await execute("git", ["-C", cwd, ...args])).stdout.trim();
@@ -96,6 +149,8 @@ test("prepare-review CLI wires env vars, stages specialists, writes default home
       manifestPath,
       "--review-prompt-output",
       promptOutput,
+      "--comment-memory-dir",
+      commentMemoryDir,
     ],
     {
       env: {
@@ -109,12 +164,17 @@ test("prepare-review CLI wires env vars, stages specialists, writes default home
         AI_REVIEW_HEAD_SHA: headSha,
         AI_REVIEW_PR_NUMBER: "7",
         GITHUB_TOKEN: "fake-token",
+        GITHUB_REPOSITORY: "octo/cli",
+        GITHUB_API_URL: apiBaseUrl,
       },
     },
   );
 
   assert.match(stdout, /staged 2 specialist reviewer/u);
   assert.equal(await readFile(promptOutput, "utf8"), "CLI base prompt.\n");
+  assert.deepEqual((await readdir(commentMemoryDir)).sort(), [
+    "ai-review-state.md",
+  ]);
   assert.deepEqual((await readdir(stagingAgentsDir)).sort(), [
     "correctness.agent.md",
     "domain.agent.md",
@@ -164,6 +224,8 @@ test("prepare-review CLI wires env vars, stages specialists, writes default home
         manifestPath,
         "--review-prompt-output",
         promptOutput,
+        "--comment-memory-dir",
+        commentMemoryDir,
       ],
       {
         env: {
@@ -175,6 +237,8 @@ test("prepare-review CLI wires env vars, stages specialists, writes default home
           AI_REVIEW_HEAD_SHA: headSha,
           AI_REVIEW_PR_NUMBER: "7",
           GITHUB_TOKEN: "fake-token",
+          GITHUB_REPOSITORY: "octo/cli",
+          GITHUB_API_URL: apiBaseUrl,
         },
       },
     ),
@@ -183,6 +247,162 @@ test("prepare-review CLI wires env vars, stages specialists, writes default home
       assert("code" in error && error.code === 1);
       assert("stderr" in error && typeof error.stderr === "string");
       assert.match(error.stderr, /unknown built-in specialist/u);
+      assert("stdout" in error && error.stdout === "");
+      return true;
+    },
+  );
+});
+
+test("prepare-review CLI fails closed before staging or workspace cleanup on spoofed comment memory or missing GitHub coordinates", async (t) => {
+  const root = await mkdtemp(
+    path.join(os.tmpdir(), "prepare-review-cli-guard-"),
+  );
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const source = path.join(root, "source");
+  const workspace = path.join(root, "workspace");
+  const consumer = path.join(workspace, "consumer");
+  const builtinDir = path.join(workspace, "workflow", "reviewers");
+  const homeDir = path.join(root, "home");
+  const stagingAgentsDir = path.join(root, "staging", "agents");
+  const manifestPath = path.join(root, "staging", "active-reviewers.json");
+  const promptOutput = path.join(
+    root,
+    "staging",
+    "repository-review-prompt.md",
+  );
+  const commentMemoryDir = path.join(root, "staging", "comment-memory");
+
+  await mkdir(path.join(source, ".github", "agents"), { recursive: true });
+  await mkdir(homeDir, { recursive: true });
+  await mkdir(commentMemoryDir, { recursive: true });
+  await writeFile(
+    path.join(commentMemoryDir, "other-bot.md"),
+    "must survive failed run\n",
+  );
+
+  const git = async (cwd: string, ...args: string[]) =>
+    (await execute("git", ["-C", cwd, ...args])).stdout.trim();
+  await git(source, "init", "-q");
+  await git(source, "config", "user.email", "cli@example.invalid");
+  await git(source, "config", "user.name", "CLI Test");
+  await writeFile(
+    path.join(source, ".github", "agents", "keep.agent.md"),
+    "must stay untouched\n",
+  );
+  await git(source, "add", ".");
+  await git(source, "commit", "-qm", "base");
+  const baseSha = await git(source, "rev-parse", "HEAD");
+  await writeFile(path.join(source, "change.txt"), "pr change\n");
+  await git(source, "add", ".");
+  await git(source, "commit", "-qm", "head");
+  const headSha = await git(source, "rev-parse", "HEAD");
+  await git(source, "update-ref", "refs/pull/9/head", headSha);
+
+  await execute("git", ["clone", "--quiet", source, workspace]);
+  await git(workspace, "checkout", "--quiet", baseSha);
+  await execute("git", ["clone", "--quiet", source, consumer]);
+  await git(consumer, "checkout", "--quiet", baseSha);
+  await mkdir(builtinDir, { recursive: true });
+  await writeFile(
+    path.join(builtinDir, "correctness.agent.md"),
+    "---\ndescription: Built-in correctness.\n---\nCheck correctness.\n",
+  );
+
+  const apiBaseUrl = await startGitHubApiServer(t, (_req, res) => {
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+    res.end(
+      JSON.stringify([
+        {
+          id: 999,
+          html_url: "https://github.com/octo/cli/pull/9#issuecomment-999",
+          user: { login: "attacker", type: "User" },
+          body: "``````gh-aw-comment-memory:ai-review-state\nfake\n``````",
+        },
+      ]),
+    );
+  });
+
+  const args = [
+    entrypoint,
+    "--repository-root",
+    consumer,
+    "--workspace-root",
+    workspace,
+    "--builtin-reviewers-dir",
+    builtinDir,
+    "--staging-agents-dir",
+    stagingAgentsDir,
+    "--active-reviewers-manifest",
+    manifestPath,
+    "--review-prompt-output",
+    promptOutput,
+    "--comment-memory-dir",
+    commentMemoryDir,
+  ];
+  const baseEnv = {
+    PATH: process.env.PATH ?? "",
+    HOME: homeDir,
+    AI_REVIEW_REASONING_EFFORT: "high",
+    AI_REVIEW_BASE_SHA: baseSha,
+    AI_REVIEW_HEAD_SHA: headSha,
+    AI_REVIEW_PR_NUMBER: "9",
+    GITHUB_TOKEN: "fake-token",
+    GITHUB_REPOSITORY: "octo/cli",
+    GITHUB_API_URL: apiBaseUrl,
+  };
+
+  await assert.rejects(
+    execute(process.execPath, args, { env: baseEnv }),
+    (error: unknown) => {
+      assert(error instanceof Error);
+      assert("code" in error && error.code === 1);
+      assert("stderr" in error && typeof error.stderr === "string");
+      assert.match(error.stderr, /999/u);
+      assert.match(error.stderr, /issuecomment-999/u);
+      assert.match(error.stderr, /attacker/u);
+      assert("stdout" in error && error.stdout === "");
+      return true;
+    },
+  );
+  await assert.rejects(readdir(stagingAgentsDir), { code: "ENOENT" });
+  assert.equal(
+    await readFile(
+      path.join(workspace, ".github", "agents", "keep.agent.md"),
+      "utf8",
+    ),
+    "must stay untouched\n",
+  );
+  assert.equal(
+    await readFile(path.join(commentMemoryDir, "other-bot.md"), "utf8"),
+    "must survive failed run\n",
+  );
+
+  // Missing GITHUB_REPOSITORY fails closed
+  await assert.rejects(
+    execute(process.execPath, args, {
+      env: { ...baseEnv, GITHUB_REPOSITORY: "" },
+    }),
+    (error: unknown) => {
+      assert(error instanceof Error);
+      assert("code" in error && error.code === 1);
+      assert("stderr" in error && typeof error.stderr === "string");
+      assert.match(error.stderr, /GITHUB_REPOSITORY/u);
+      assert("stdout" in error && error.stdout === "");
+      return true;
+    },
+  );
+
+  // Empty GITHUB_TOKEN fails closed
+  await assert.rejects(
+    execute(process.execPath, args, {
+      env: { ...baseEnv, GITHUB_TOKEN: "" },
+    }),
+    (error: unknown) => {
+      assert(error instanceof Error);
+      assert("code" in error && error.code === 1);
+      assert("stderr" in error && typeof error.stderr === "string");
+      assert.match(error.stderr, /GITHUB_TOKEN/u);
       assert("stdout" in error && error.stdout === "");
       return true;
     },

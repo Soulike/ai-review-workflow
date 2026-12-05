@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { DEFAULT_COMMENT_MEMORY_DIR } from "./lib/comment-memory.ts";
 import { readReviewTarget } from "./lib/review-target.ts";
 import { prepareReview } from "./lib/prepare-review.ts";
 import { DEFAULT_HOOK_SCRIPT_PATH } from "./lib/reviewers.ts";
@@ -25,6 +26,7 @@ try {
       "staging-agents-dir": { type: "string" },
       "active-reviewers-manifest": { type: "string" },
       "review-prompt-output": { type: "string" },
+      "comment-memory-dir": { type: "string" },
     },
   });
   const repositoryRoot = values["repository-root"];
@@ -33,6 +35,7 @@ try {
   }
 
   const workspaceRoot = values["workspace-root"];
+  const apiBaseUrl = process.env.GITHUB_API_URL;
   const reviewPromptOutput =
     values["review-prompt-output"] ?? "/tmp/gh-aw/repository-review-prompt.md";
   const settings = await prepareReview(
@@ -44,6 +47,12 @@ try {
     },
     readReviewTarget(),
     process.env.GITHUB_TOKEN ?? "",
+    {
+      repository: process.env.GITHUB_REPOSITORY ?? "",
+      ...(apiBaseUrl !== undefined ? { apiBaseUrl } : {}),
+      commentMemoryDir:
+        values["comment-memory-dir"] ?? DEFAULT_COMMENT_MEMORY_DIR,
+    },
     {
       builtinReviewersDir:
         values["builtin-reviewers-dir"] ?? DEFAULT_BUILTIN_REVIEWERS_DIR,
@@ -71,7 +80,7 @@ try {
       "No additional repository review criteria.\n",
   );
   console.log(
-    `Verified exact review revisions and staged ${settings.specialists.activeReviewers.length} specialist reviewer(s).`,
+    `Verified exact review revisions, audited ${settings.commentMemory.scannedComments} PR comment(s), and staged ${settings.specialists.activeReviewers.length} specialist reviewer(s).`,
   );
 } catch (error) {
   console.error(
