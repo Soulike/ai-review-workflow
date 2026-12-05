@@ -3,6 +3,10 @@ env:
   AI_REVIEW_REASONING_EFFORT: ${{ inputs.reasoning-effort }}
   DISABLE_TELEMETRY: "1"
 
+# Parallel specialist subagents share one AWF consecutive cache-miss streak;
+# 15 accommodates concurrent cold starts without disabling the guardrail.
+max-turn-cache-misses: 15
+
 tools:
   bash: [":*"]
   github:
@@ -137,6 +141,8 @@ safe-outputs:
   report-incomplete:
     create-issue: false
   threat-detection:
+    # Keep detection on the dedicated lightweight alias instead of inheriting heavy review models.
+    model: detection
     continue-on-error: false
 
 jobs:
