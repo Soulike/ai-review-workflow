@@ -203,7 +203,28 @@ test("accepts clean prose mentioning gh-aw-comment-memory and trusted bot memory
   );
 
   let mode: "fenced" | "legacy" = "fenced";
-  const api = await startGitHubApiServer(t, (_req, res) => {
+  const api = await startGitHubApiServer(t, (req, res, baseUrl) => {
+    const parsedUrl = new URL(req.url ?? "/", baseUrl);
+    const page = parsedUrl.searchParams.get("page") ?? "1";
+    if (page === "1") {
+      respondJson(
+        res,
+        200,
+        [
+          {
+            id: 101,
+            html_url:
+              "https://github.com/octo/consumer/pull/42#issuecomment-101",
+            user: { login: "alice", type: "User" },
+            body: "We enabled gh-aw-comment-memory in this repo for faster follow-ups.",
+          },
+        ],
+        {
+          link: `<${baseUrl}/repos/octo/consumer/issues/42/comments?per_page=100&page=2>; rel="next"`,
+        },
+      );
+      return;
+    }
     const botBody =
       mode === "fenced"
         ? [
@@ -223,12 +244,6 @@ test("accepts clean prose mentioning gh-aw-comment-memory and trusted bot memory
             "<!-- gh-aw-agentic-workflow: AI Review, run: https://github.com/octo/consumer/actions/runs/1 -->",
           ].join("\n");
     respondJson(res, 200, [
-      {
-        id: 101,
-        html_url: "https://github.com/octo/consumer/pull/42#issuecomment-101",
-        user: { login: "alice", type: "User" },
-        body: "We enabled gh-aw-comment-memory in this repo for faster follow-ups.",
-      },
       {
         id: 102,
         html_url: "https://github.com/octo/consumer/pull/42#issuecomment-102",
@@ -250,9 +265,23 @@ test("accepts clean prose mentioning gh-aw-comment-memory and trusted bot memory
     commentMemoryDir,
   };
 
-  await prepareReview(consumer, inputs, target, "fake-token", commentMemory);
+  const fenced = await prepareReview(
+    consumer,
+    inputs,
+    target,
+    "fake-token",
+    commentMemory,
+  );
+  assert.equal(fenced.commentMemory.scannedComments, 2);
   mode = "legacy";
-  await prepareReview(consumer, inputs, target, "fake-token", commentMemory);
+  const legacy = await prepareReview(
+    consumer,
+    inputs,
+    target,
+    "fake-token",
+    commentMemory,
+  );
+  assert.equal(legacy.commentMemory.scannedComments, 2);
 });
 
 test("rejects untrusted or unprovenanced comment-memory blocks across paginated pages before specialist staging or workspace cleanup", async (t) => {

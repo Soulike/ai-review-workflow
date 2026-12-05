@@ -70,7 +70,13 @@ delegated to `gh-aw`.
 - `threat-detection` scans `/tmp/gh-aw/comment-memory/*.md` automatically, and
   failed, cancelled, or `report_incomplete` runs never overwrite **review
   memory** because `safe_outputs` already gates on
-  `needs.record_review_verdict.result == 'success'`.
+  `needs.record_review_verdict.result == 'success'`. Because `gh-aw` v1.2.2
+  executes file-backed `comment_memory` writes inside `safe_outputs` before
+  finalizing the buffered PR review (`submit_pull_request_review`), **review
+  memory** also records `prior_review_id` in `Baseline` and the next run
+  verifies that a published `github-actions[bot]` AI review exists at
+  `reviewed_head_sha` with a newer ID—falling back to a full review if a
+  partial `safe_outputs` failure persisted memory without publishing the review.
 - Preserving the boundary in
   [ADR 0007](0007-retain-the-existing-agent-isolation-model.md) and
   [ADR 0010](0010-use-main-and-specialist-reviewers.md), only the **main

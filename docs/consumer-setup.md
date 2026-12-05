@@ -135,7 +135,10 @@ Memory` (`ai-review-state`) bot comment on the PR. Review prose does not
     PR-level updates since the prior review, and open blockers with targeted
     specialist dispatch (or an incremental fast path when localized fixes or
     discussion updates can be verified directly). Failed, cancelled, or
-    incomplete runs never overwrite **review memory**.
+    incomplete runs never overwrite **review memory**, and if a partial
+    publication failure persists memory before PR review submission fails, the
+    next run detects the missing published review and recovers via a full
+    review.
 - **`reviewers-path` and `disabled-reviewers`:** Active specialists resolve as
   built-ins ([`reviewers/`](../reviewers/)) → `reviewers-path` additions and
   same-ID overrides → `disabled-reviewers` removals (at least one specialist
