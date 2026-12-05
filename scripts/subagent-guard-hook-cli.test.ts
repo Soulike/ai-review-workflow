@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -146,9 +153,16 @@ test("generated hook config bash command executes reliably with special characte
   const builtinDir = path.join(root, "builtin");
   const consumerRepo = path.join(root, "consumer");
   const trickyDir = path.join(root, "dir with spaces & 'quotes'");
+  const linkedScriptsDir = path.join(trickyDir, "scripts");
+  const trickyHookScript = path.join(
+    linkedScriptsDir,
+    "subagent-guard-hook.ts",
+  );
   const hookConfigPath = path.join(root, "hooks", "ai-review-guardrails.json");
   await mkdir(builtinDir, { recursive: true });
   await mkdir(consumerRepo, { recursive: true });
+  await mkdir(trickyDir, { recursive: true });
+  await symlink(path.dirname(hookScript), linkedScriptsDir);
   await writeFile(
     path.join(builtinDir, "security.md"),
     "---\ndescription: Security review.\n---\nCheck security.\n",
@@ -161,7 +175,7 @@ test("generated hook config bash command executes reliably with special characte
     stagingChecklistsDir: path.join(trickyDir, "checklists"),
     checklistsIndexPath: path.join(trickyDir, "checklists-index.md"),
     hookConfigPath,
-    hookScriptPath: hookScript,
+    hookScriptPath: trickyHookScript,
   });
 
   const config: unknown = JSON.parse(await readFile(hookConfigPath, "utf8"));
@@ -181,6 +195,7 @@ test("generated hook config bash command executes reliably with special characte
       "bash" in firstEntry &&
       typeof firstEntry.bash === "string",
   );
+  assert.match(firstEntry.bash, /dir with spaces & '\\''quotes'\\''/u);
 
   const denied = spawnSync("bash", ["-c", firstEntry.bash], {
     encoding: "utf8",

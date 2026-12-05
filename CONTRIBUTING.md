@@ -194,9 +194,8 @@ When changing workflow setup, preserve these implementation constraints:
 - **Prompt-and-hook synchronization invariant:** Whenever subagent tool
   restrictions change, update
   [`.github/workflows/shared/review-prompt.md`](.github/workflows/shared/review-prompt.md)
-  and `HOOK_TOOL_MATCHER` in
-  [`scripts/lib/checklists.ts`](scripts/lib/checklists.ts) together with
-  [`scripts/lib/subagent-guard.ts`](scripts/lib/subagent-guard.ts) and
+  together with [`scripts/lib/subagent-guard.ts`](scripts/lib/subagent-guard.ts)
+  (including `HOOK_TOOL_MATCHER`) and
   [`scripts/subagent-guard-hook.ts`](scripts/subagent-guard-hook.ts). Copilot
   CLI evaluates `HOOK_TOOL_MATCHER` (`safeoutputs[-/_].*`) as a full-string
   regex against the complete tool name, and the hook exits non-zero

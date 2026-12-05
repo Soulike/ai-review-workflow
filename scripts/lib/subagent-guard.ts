@@ -2,6 +2,8 @@ export type PreToolUseDecision =
   | { readonly decision: "allow" }
   | { readonly decision: "deny"; readonly reason: string };
 
+export const HOOK_TOOL_MATCHER = "safeoutputs[-/_].*";
+
 const SUBAGENT_IDENTITY_FIELDS = [
   "agentId",
   "agent_id",
@@ -23,11 +25,11 @@ function readNonEmptyString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function parseJsonStrict(raw: string, label: string): unknown {
+function parsePreToolUseEvent(raw: string): unknown {
   try {
     return JSON.parse(raw);
   } catch (cause) {
-    throw new Error(`Malformed JSON in ${label}.`, { cause });
+    throw new Error("Malformed JSON in preToolUse hook event.", { cause });
   }
 }
 
@@ -56,7 +58,7 @@ function readToolName(event: Record<string, unknown>): string {
 }
 
 export function evaluatePreToolUse(rawEventJson: string): PreToolUseDecision {
-  const parsed = parseJsonStrict(rawEventJson, "preToolUse hook event");
+  const parsed = parsePreToolUseEvent(rawEventJson);
   if (!isRecord(parsed)) {
     throw new Error("preToolUse hook event must be a JSON object.");
   }

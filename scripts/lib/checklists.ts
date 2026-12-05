@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { VFile } from "vfile";
 import { matter } from "vfile-matter";
 import { isWithin, resolveContainedRelativePath } from "./review-settings.ts";
+import { HOOK_TOOL_MATCHER } from "./subagent-guard.ts";
 
 export type ParsedChecklist = {
   readonly id: string;
@@ -45,8 +46,6 @@ export type StagedChecklistsResult = {
 export const DEFAULT_HOOK_SCRIPT_PATH = fileURLToPath(
   new URL("../subagent-guard-hook.ts", import.meta.url),
 );
-
-export const HOOK_TOOL_MATCHER = "safeoutputs[-/_].*";
 
 const CHECKLIST_FILE_SUFFIX = ".md";
 const CHECKLIST_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;

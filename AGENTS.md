@@ -42,10 +42,10 @@ designing, or implementing a change.
   tool restrictions change, update both the shared review prompt
   ([`.github/workflows/shared/review-prompt.md`](.github/workflows/shared/review-prompt.md))
   and the `preToolUse` guardrail hook
-  ([`scripts/lib/subagent-guard.ts`](scripts/lib/subagent-guard.ts),
-  [`scripts/subagent-guard-hook.ts`](scripts/subagent-guard-hook.ts), and
-  `HOOK_TOOL_MATCHER` in [`scripts/lib/checklists.ts`](scripts/lib/checklists.ts))
-  in the same change.
+  ([`scripts/lib/subagent-guard.ts`](scripts/lib/subagent-guard.ts), including
+  `HOOK_TOOL_MATCHER`, and
+  [`scripts/subagent-guard-hook.ts`](scripts/subagent-guard-hook.ts)) in the
+  same change.
 - **ADR 0007 enforcement boundary:** Preserve the documented boundary in
   [ADR 0007](docs/adr/0007-retain-the-existing-agent-isolation-model.md) and
   [ADR 0011](docs/adr/0011-use-single-reviewer-with-progressive-review-checklists.md).

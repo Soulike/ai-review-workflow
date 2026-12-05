@@ -40,19 +40,19 @@ repository-level evaluation before adoption.
 ## Repository baseline and observed failure mode
 
 [ADR 0010](../adr/0010-use-main-and-specialist-reviewers.md) replaced the
-workflow's original single generalist reviewer with a **main reviewer** that
-semantically dispatches up to nine built-in **specialist reviewers**
-([`reviewers/`](../../reviewers/), plus optional **consumer repository**
+workflow's original single generalist reviewer with a coordinating reviewer
+that semantically dispatched up to nine built-in specialist profiles
+(historical `reviewers/` directory, plus optional **consumer repository**
 overrides) in parallel as native Copilot CLI subagents inside the single
-`gh-aw` `agent` job. Both the **main reviewer** and every dispatched
-**specialist reviewer** inherit the run's configured model by default, read the
-same **repository review prompt**, and dynamically load installed review Skills
-from `knowledge-base`, `modern-web-guidance`, and `mattpocock-skills`
+`gh-aw` `agent` job. Both the coordinator and every dispatched specialist
+inherited the run's configured model by default, read the same **repository
+review prompt**, and dynamically loaded installed review Skills from
+`knowledge-base`, `modern-web-guidance`, and `mattpocock-skills`
 ([`review-core.md`](../../.github/workflows/shared/review-core.md),
 [`review-prompt.md`](../../.github/workflows/shared/review-prompt.md),
-[`scripts/lib/reviewers.ts`](../../scripts/lib/reviewers.ts)). To accommodate
-concurrent cold cache starts from parallel specialists, `review-core.md` also
-raised `max-turn-cache-misses` to `15`.
+historical `scripts/lib/reviewers.ts`). To accommodate concurrent cold cache
+starts from parallel specialists, `review-core.md` also raised
+`max-turn-cache-misses` to `15`.
 
 Verified production telemetry from `Soulike/ai-review-workflow`—all measured on
 `gpt-6.1-sol`, Copilot CLI `1.0.103`, AWF `v0.29.11`, and
@@ -375,11 +375,11 @@ flagship reasoning cost on every push. Even Anthropic's own multi-agent reviews
 either aggressively tier models (`Haiku`/`Sonnet`/`Opus` in the open-source
 plugin) or explicitly charge $15–$25/PR with Quick/Standard/Deep repository
 knobs. Meanwhile, `ai-review-workflow` already leaves deterministic tests to CI
-([ADR 0006](../adr/0006-test-candidate-code-in-separate-ci.md)), yet still
-carries `toolsets: [all, dependabot]` on its GitHub MCP server
-([`review-core.md`](../../.github/workflows/shared/review-core.md)) and
-dispatches 6–8 full-tier specialists on both medium docs PRs (PR #48, PR #49)
-and large PRs (PR #52).
+([ADR 0006](../adr/0006-test-candidate-code-in-separate-ci.md)), yet under ADR
+0010 still dispatched 6–8 full-tier specialists on both medium docs PRs (PR #48,
+PR #49) and large PRs (PR #52). (As measured in Section 2 below, the GitHub MCP
+`toolsets: [all, dependabot]` schema overhead is negligible in a single session
+compared to multi-agent fan-out.)
 
 ### Prefix-based KV caching and long-context pricing cliffs penalize both isolated parallel sessions and unbounded single sessions
 
@@ -561,7 +561,7 @@ optional **consumer repository** customization.
 | **False-positive control**             | High when paired with the existing independent-judgment & disconfirmation pass ([2026-11-12 research](2026-11-12-independent-bias-resistant-ai-review.md)), though single session risks self-anchoring on its own initial hypothesis without an adversarial check. | High: primary reviewer verifies all leads against local Git evidence; optional independent adversarial verification pass can check blocking (`high`/`medium`) findings before publication.                                                                                                  | Requires explicit strong-model verification stage to filter cheap-finder false positives (Kim et al.: 17.2× independent error amplification vs. 4.4× centralized; Claude plugin Step 5; Bugbot validator).                                                                                                                                                            | High when main verifies every finding (e.g., rejected FP on PR #48), but verification repeats reads and pushes `MAIN` past 272K context on large PRs.                                                                                            |
 | **KV-cache efficiency & cost scaling** | **Best:** One prefix, one diff read, one read per triggered handbook; subsequent turns pay `$0.10`/M (`0.05×`). Must enforce tool-result and Skill discipline to stay under the 272K 2× cliff (baseline pre-ADR-0010: 69–150 AIC).                                 | **Near-optimal:** Shared KV cache for 90%+ of runs; deterministic `pre-agent-steps` remove zero-inference Git/PR fetches (`gh-aw` -43% to -62% ET); subagent cold writes incurred _only_ when a narrow deep-dive trigger fires.                                                             | **Moderate:** Parallel finders still pay N cold KV prefixes, but lower model multiplier (0.05×–0.25× on smaller tiers such as `gpt-6.1-terra` or `Haiku`) offsets fan-out; strong verifier pays only for candidate-level checks.                                                                                                                                      | **Worst:** 1 + N full-tier cold prefixes at `$2.00`/M uncached (`$2.50`/M API cache write) + `$10`/M output, repeated handbook/diff/web reads across 9 sessions, plus `MAIN` 2× long-context surcharge (222–1,020+ AIC; 3–7× single-agent cost). |
 | **Failure surface**                    | Minimal: no inter-agent coordination, no `max-turn-cache-misses` inflation, no specialist timeout/incomplete cascade, no `preToolUse` subagent guard complexity. Main risk is context rot or hitting 272K on giant diffs.                                          | Low: retains simple single-agent core and optional `preToolUse` guard if helper subagents remain allowed; deterministic pre-steps are unit-testable in CI.                                                                                                                                  | High: adds model-availability/routing coupling (note `gh-aw` model-substitution check inspects only the main session per ADR 0010, and cross-provider subagent availability varies), plus MAST inter-agent/verification failure modes.                                                                                                                                | Highest: combines specialist timeout/incomplete failure cascade, AWF cache-miss streak workarounds, `preToolUse` hook maintenance, and hard 1,000-AIC budget termination on large PRs.                                                           |
-| **Fit for `ai-review-workflow`**       | High fit for `gh-aw` single `agent` job, `gpt-6.1-sol`, and Skill plugins. Requires rethinking **consumer repository** customization from `.agent.md` subagents to declarative review lenses/checklists or keeping `.agent.md` as opt-in.                          | **Strongest architectural fit:** aligns with `gh-aw` `DeterministicOps`, single-session `gpt-6.1-sol` caching, existing CI separation (ADR 0006), bias-resistant staged prompt, and scoped `knowledge-base` Skills—while preserving an escape hatch for huge PRs or deep-dive verification. | Partial fit: `gh-aw` supports per-subagent `model:` overrides ([`inline-sub-agents.md`](https://github.com/github/gh-aw/blob/530b1040443d2f78e59941bc3c01d951f53f8ac4/docs/src/content/docs/reference/inline-sub-agents.md)), but ADR 0010 deliberately forbade `model:` in specialist profiles and `ai-review-workflow` exposes a single `model` input to consumers. | Poor fit under default `max_ai_credits: 1000` and `gpt-6.1-sol` pricing: demonstrably breaks on 22-file PRs (PR #52) and over-spends 3× on 3–7-file PRs (PR #48, PR #50).                                                                        |
+| **Fit for `ai-review-workflow`**       | High fit for `gh-aw` single `agent` job, `gpt-6.1-sol`, and Skill plugins. Requires rethinking **consumer repository** customization from `.agent.md` subagents to declarative **review checklists** or keeping `.agent.md` as opt-in.                             | **Strongest architectural fit:** aligns with `gh-aw` `DeterministicOps`, single-session `gpt-6.1-sol` caching, existing CI separation (ADR 0006), bias-resistant staged prompt, and scoped `knowledge-base` Skills—while preserving an escape hatch for huge PRs or deep-dive verification. | Partial fit: `gh-aw` supports per-subagent `model:` overrides ([`inline-sub-agents.md`](https://github.com/github/gh-aw/blob/530b1040443d2f78e59941bc3c01d951f53f8ac4/docs/src/content/docs/reference/inline-sub-agents.md)), but ADR 0010 deliberately forbade `model:` in specialist profiles and `ai-review-workflow` exposes a single `model` input to consumers. | Poor fit under default `max_ai_credits: 1000` and `gpt-6.1-sol` pricing: demonstrably breaks on 22-file PRs (PR #52) and over-spends 3× on 3–7-file PRs (PR #48, PR #50).                                                                        |
 
 ## Decision implications for this repository
 
@@ -573,13 +573,13 @@ decisions that maintainers must own before modifying code or superseding
 ### 1. Re-evaluating ADR 0010: concrete architectural options
 
 - **Option A — Structured single-agent reviewer with progressive-disclosure
-  lenses (supersedes ADR 0010).** Retire mandatory parallel specialist
-  subagents in favor of one **main reviewer** session that shares a single KV
-  cache and runs an explicit, ordered multi-lens checklist (change rationale →
-  diff-triggered domain lenses → disconfirmation pass → publication). Built-in
-  domain files in `reviewers/` (or equivalent lens manifests) become
-  lightweight, declarative checklists loaded on demand only for domains touched
-  by the diff rather than isolated subagent sessions.
+  checklists (supersedes ADR 0010).** Retire mandatory parallel specialist
+  subagents in favor of one **reviewer** session that shares a single KV cache
+  and applies explicit, diff-triggered **review checklists** (change rationale
+  → applicable domain checklists → disconfirmation pass → publication). Built-in
+  domain files (formerly in `reviewers/`) become lightweight, declarative
+  **review checklists** loaded on demand only for domains touched by the diff
+  rather than isolated subagent sessions.
   - _Tradeoff:_ Eliminates the 3–7× multi-session tax and MAST coordination
     surface immediately, but gives up independent fresh-context adversarial
     checks unless an explicit second pass or targeted subagent is retained for
