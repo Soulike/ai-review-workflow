@@ -36,5 +36,16 @@ correct.
 distinct from execution status and a human's approval or merge decision. A
 review that was not completed has no review verdict.
 
+**Review memory**: The **main reviewer**'s per-pull-request working snapshot
+carried across review rounds, holding the incremental review baseline,
+open-blocker pointers, non-public reviewer decisions, verified invariants, and
+bounded reviewer notes without duplicating published comment prose.
+
+**Incremental review**: A follow-up pull-request review that builds on a prior
+completed review whose base revision is unchanged and whose reviewed head is an
+ancestor of the current head, focusing on the new delta, pull-request updates
+since that review, and open blocking findings rather than re-auditing the
+entire pull request.
+
 **Review gate**: The required check that reads a completed workflow run's review result and
 reports whether it satisfies the review requirement.

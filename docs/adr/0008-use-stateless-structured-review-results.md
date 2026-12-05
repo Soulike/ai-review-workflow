@@ -1,5 +1,10 @@
 # Use stateless structured review results
 
+The cross-run independence rule was partially superseded by
+[ADR 0011](0011-use-stateful-incremental-reviews-with-comment-memory.md) for
+follow-up pull-request reviews. Structured verdict artifacts and run-local
+recovery remain unchanged; the original decision is recorded below.
+
 This supersedes [ADR 0005](0005-recover-with-full-review-attempts.md) and the
 review-result authentication aspects of
 [ADR 0001](0001-own-the-review-pipeline-in-a-reusable-workflow.md) and
