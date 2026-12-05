@@ -3,12 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { readReviewTarget } from "./lib/review-target.ts";
+import { DEFAULT_HOOK_SCRIPT_PATH } from "./lib/checklists.ts";
 import { prepareReview } from "./lib/prepare-review.ts";
-import { DEFAULT_HOOK_SCRIPT_PATH } from "./lib/reviewers.ts";
+import { readReviewTarget } from "./lib/review-target.ts";
 
-const DEFAULT_BUILTIN_REVIEWERS_DIR = fileURLToPath(
-  new URL("../reviewers", import.meta.url),
+const DEFAULT_BUILTIN_CHECKLISTS_DIR = fileURLToPath(
+  new URL("../checklists", import.meta.url),
 );
 
 function resolveHomeDir(): string {
@@ -21,10 +21,11 @@ try {
     options: {
       "repository-root": { type: "string" },
       "workspace-root": { type: "string" },
-      "builtin-reviewers-dir": { type: "string" },
-      "staging-agents-dir": { type: "string" },
-      "active-reviewers-manifest": { type: "string" },
+      "builtin-checklists-dir": { type: "string" },
+      "staging-checklists-dir": { type: "string" },
+      "checklists-index": { type: "string" },
       "review-prompt-output": { type: "string" },
+      "diff-summary-output": { type: "string" },
     },
   });
   const repositoryRoot = values["repository-root"];
@@ -35,6 +36,8 @@ try {
   const workspaceRoot = values["workspace-root"];
   const reviewPromptOutput =
     values["review-prompt-output"] ?? "/tmp/gh-aw/repository-review-prompt.md";
+  const diffSummaryOutput =
+    values["diff-summary-output"] ?? "/tmp/gh-aw/diff-summary.txt";
   const settings = await prepareReview(
     repositoryRoot,
     {
@@ -45,15 +48,14 @@ try {
     readReviewTarget(),
     process.env.GITHUB_TOKEN ?? "",
     {
-      builtinReviewersDir:
-        values["builtin-reviewers-dir"] ?? DEFAULT_BUILTIN_REVIEWERS_DIR,
-      reviewersPath: process.env.AI_REVIEW_REVIEWERS_PATH,
-      disabledReviewers: process.env.AI_REVIEW_DISABLED_REVIEWERS,
-      stagingAgentsDir:
-        values["staging-agents-dir"] ?? "/tmp/gh-aw/.github/agents",
-      activeReviewersManifestPath:
-        values["active-reviewers-manifest"] ??
-        "/tmp/gh-aw/active-reviewers.json",
+      builtinChecklistsDir:
+        values["builtin-checklists-dir"] ?? DEFAULT_BUILTIN_CHECKLISTS_DIR,
+      checklistsPath: process.env.AI_REVIEW_CHECKLISTS_PATH,
+      disabledChecklists: process.env.AI_REVIEW_DISABLED_CHECKLISTS,
+      stagingChecklistsDir:
+        values["staging-checklists-dir"] ?? "/tmp/gh-aw/checklists",
+      checklistsIndexPath:
+        values["checklists-index"] ?? "/tmp/gh-aw/checklists-index.md",
       hookConfigPath: path.join(
         resolveHomeDir(),
         ".copilot",
@@ -70,8 +72,10 @@ try {
     settings.reviewPrompt?.content ??
       "No additional repository review criteria.\n",
   );
+  await mkdir(path.dirname(diffSummaryOutput), { recursive: true });
+  await writeFile(diffSummaryOutput, settings.diffSummary, "utf8");
   console.log(
-    `Verified exact review revisions and staged ${settings.specialists.activeReviewers.length} specialist reviewer(s).`,
+    `Verified exact review revisions and staged ${settings.checklists.activeChecklists.length} review checklist(s).`,
   );
 } catch (error) {
   console.error(

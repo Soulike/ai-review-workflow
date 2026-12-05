@@ -10,7 +10,7 @@ description: >-
   build or rerun mechanics outside trust-boundary risks.
 ---
 
-# Security specialist
+# Security checklist
 
 Evaluate trust boundaries, attacker-controlled data flows, privilege
 enforcement, secret handling, and supply-chain integrity so untrusted inputs or

@@ -1,5 +1,9 @@
 # Use a main reviewer with extensible specialist reviewers
 
+Status: Superseded by
+[ADR 0011](0011-use-single-reviewer-with-progressive-review-checklists.md).
+The original specialist-reviewer decision is recorded below.
+
 Replace the single generalist reviewer session with a **main reviewer** that
 coordinates on-demand **specialist reviewers** as native Copilot CLI subagents
 inside the existing single gh-aw `agent` job. The **main reviewer** establishes

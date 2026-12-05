@@ -9,7 +9,7 @@ description: >-
   test-suite design.
 ---
 
-# Frontend web specialist
+# Frontend web checklist
 
 Evaluate browser, DOM, CSS, UI framework, and Chrome Extension engineering so
 client-side web code uses modern platform capabilities cleanly, renders

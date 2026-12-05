@@ -10,7 +10,7 @@ description: >-
   and test-suite design.
 ---
 
-# Reliability and operations specialist
+# Reliability and operations checklist
 
 Evaluate how the proposed change behaves under partial failure, concurrency,
 load, long-running execution, restarts, and staged rollouts so operational

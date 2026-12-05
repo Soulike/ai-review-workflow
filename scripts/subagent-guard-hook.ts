@@ -1,8 +1,4 @@
-import { readFile } from "node:fs/promises";
-import {
-  evaluatePreToolUse,
-  parseActiveReviewersManifest,
-} from "./lib/specialist-guard.ts";
+import { evaluatePreToolUse } from "./lib/subagent-guard.ts";
 
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -13,14 +9,8 @@ async function readStdin(): Promise<string> {
 }
 
 try {
-  const manifestPath = process.argv[2];
-  if (!manifestPath) {
-    throw new Error("Active reviewers manifest path argument is required.");
-  }
-  const rawManifest = await readFile(manifestPath, "utf8");
-  const activeReviewers = parseActiveReviewersManifest(rawManifest);
   const rawEvent = await readStdin();
-  const decision = evaluatePreToolUse(rawEvent, activeReviewers);
+  const decision = evaluatePreToolUse(rawEvent);
   if (decision.decision === "deny") {
     process.stdout.write(
       `${JSON.stringify({
@@ -33,7 +23,7 @@ try {
   console.error(
     error instanceof Error
       ? error.message
-      : "Specialist preToolUse guardrail failed.",
+      : "Subagent preToolUse guardrail failed.",
   );
   process.exitCode = 1;
 }

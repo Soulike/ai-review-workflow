@@ -3,14 +3,14 @@ name: docs-and-agent-guidance
 description: >-
   Reviews maintained documentation and Agent-facing guidance whenever READMEs,
   guides, API or inline commentary, ADRs, GLOSSARY.md, Agent Skills, repository
-  instructions (AGENTS.md/CLAUDE.md), custom agent profiles, or workflow
-  prompts change—or when behavioral, interface, or architectural changes may
-  leave maintained docs or Agent guidance stale or contradictory. Excludes
-  runtime code correctness, wire/API compatibility mechanics, interactive UI
-  ergonomics, CI execution mechanics, and test design.
+  instructions (AGENTS.md/CLAUDE.md), review checklists, custom agent profiles,
+  or workflow prompts change—or when behavioral, interface, or architectural
+  changes may leave maintained docs or Agent guidance stale or contradictory.
+  Excludes runtime code correctness, wire/API compatibility mechanics,
+  interactive UI ergonomics, CI execution mechanics, and test design.
 ---
 
-# Documentation and Agent guidance specialist
+# Documentation and Agent guidance checklist
 
 Evaluate maintained human documentation, domain records, and Agent-facing
 instructions for factual accuracy against authoritative workspace sources,
@@ -29,8 +29,8 @@ structural clarity, trigger precision, and sustainable maintenance boundaries.
   conflicts with accepted ADRs, silent redefinitions of domain terms, or
   historical/rollout notes leaking into current-state reference docs.
 - **Agent Skills, repository instructions, and prompts:** Evaluate `SKILL.md`
-  bundles, `AGENTS.md`/`CLAUDE.md`, custom agent profiles (`*.agent.md`), and
-  workflow/system prompts for:
+  bundles, `AGENTS.md`/`CLAUDE.md`, review checklists, custom agent profiles
+  (`*.agent.md`), and workflow/system prompts for:
   - Crisp, non-overlapping selection triggers (`description` and internal
     routing conditions) anchored on earliest observable cues rather than
     synonym lists or vague "when relevant" wording.
