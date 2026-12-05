@@ -21,6 +21,8 @@ error behavior, or schemas:
   [`reviewers/`](../reviewers/)
 - Specialist loading, `reviewers-path` / `disabled-reviewers` validation:
   [`scripts/lib/reviewers.ts`](../scripts/lib/reviewers.ts)
+- Pre-agent comment-memory origin verification and slot cleanup:
+  [`scripts/lib/comment-memory.ts`](../scripts/lib/comment-memory.ts)
 - Search secret routing and gate checks:
   [`scripts/lib/search-mcp.ts`](../scripts/lib/search-mcp.ts),
   [`scripts/engine-gate.ts`](../scripts/engine-gate.ts),
@@ -57,9 +59,13 @@ matrix calls collide on artifact names):
 - Trigger only on `pull_request_target` (other events fail setup).
 - Grant every permission in the example below (mirroring
   [`.github/workflows/ai-review.yml`](../.github/workflows/ai-review.yml));
-  reusable workflows cannot elevate caller permissions, and `issues: write`
-  allows best-effort `[aw] Detection Runs` reporting when threat detection warns
-  or fails (never masking a failed **review gate**).
+  reusable workflows cannot elevate caller permissions. Stateful **incremental
+  reviews** require no new caller permissions (`contents: read` and
+  `actions: read` stay unchanged, and no memory branch is created): the
+  existing `issues: write` and `pull-requests: write` grants cover PR review
+  publication, the collapsed `Comment Memory` bot comment, and best-effort
+  `[aw] Detection Runs` reporting when threat detection warns or fails (never
+  masking a failed **review gate**).
 - Include `opened`, `reopened`, `ready_for_review`, `synchronize`, and
   `converted_to_draft` with per-PR `concurrency` (`cancel-in-progress: true`) so
   draft conversions and new heads cancel superseded runs.
@@ -111,12 +117,25 @@ and `network_allowed`, using literals or `vars.*`):
   only. Do not prescribe output formatting or ask reviewers to run candidate
   tests, edit code, or merge; it cannot override execution, safety, or gate
   rules.
-- **Output and verdict contract:** Completed reviews publish inline comments
-  and one consolidated `COMMENT` review in the PR description's main language
-  (English fallback) in a single reviewer voice (no per-comment specialist
-  attribution). Review prose does not replace human approval; the **review
-  gate** reads a separate structured **review verdict** (`approved`, or
-  `needs-change` when `high`/`medium` findings exist).
+- **Output, incremental memory, and verdict contract:** Completed reviews
+  publish inline comments and one consolidated `COMMENT` review in the PR
+  description's main language (English fallback) in a single reviewer voice (no
+  per-comment specialist attribution), and maintain one collapsed `Comment
+Memory` (`ai-review-state`) bot comment on the PR. Review prose does not
+  replace human approval; the **review gate** reads a separate structured
+  **review verdict** (`approved`, or `needs-change` when any open `high` or
+  `medium` finding exists—new or carried over from earlier rounds until
+  verified fixed or legitimately reclassified on current `head`).
+  - **Automatic Full vs. Incremental reviews:** A run performs a **Full**
+    `base..head` review if and only if no valid prior `ai-review-state`
+    baseline exists, the event `base` SHA changed, or branch history was
+    rewritten (`reviewed_head_sha` is not an ancestor of `head` or is
+    unavailable in Git). All other runs—including follow-up pushes and
+    same-head reruns—run as **incremental reviews**, evaluating new deltas,
+    PR-level updates since the prior review, and open blockers with targeted
+    specialist dispatch (or an incremental fast path when localized fixes or
+    discussion updates can be verified directly). Failed, cancelled, or
+    incomplete runs never overwrite **review memory**.
 - **`reviewers-path` and `disabled-reviewers`:** Active specialists resolve as
   built-ins ([`reviewers/`](../reviewers/)) → `reviewers-path` additions and
   same-ID overrides → `disabled-reviewers` removals (at least one specialist
@@ -155,7 +174,8 @@ caller and any configured prompt/specialist files reach the default branch:
    succeeds end-to-end (plus **Settings → Actions → Policy insights** for
    public repos).
 2. Confirm `github-actions[bot]` published a `COMMENT` review for the reviewed
-   head (`high`/`medium` findings fail the gate; `approved` passes it).
+   head and created or updated the collapsed `Comment Memory` bot comment
+   (`high`/`medium` open findings fail the gate; `approved` passes it).
 3. Require `<Caller Job Name> / AI review gate` (`Review / AI review gate` in
    the example) in branch protection/rulesets while keeping human merge approval
    and candidate CI.
@@ -163,11 +183,25 @@ caller and any configured prompt/specialist files reach the default branch:
 ## Drafts, changes, and recovery
 
 Draft PRs skip inference and fail the gate. Each run evaluates its event's fixed
-`base..head` revisions without rechecking current PR state or deduplicating
-comments on rerun; trigger a new PR event to review a new head.
+`base` and `head` revisions: push new commits (triggering a fresh PR event) to
+review a new head, or rerun the latest run to re-evaluate the same head after
+PR discussion or check updates. There is no manual force-full-review trigger;
+opening a new PR gives a fresh full review outside the three automatic
+full-review conditions.
 
-- **`needs-change` verdict:** Address or discuss findings; re-running the gate
-  alone cannot pass it.
+- **`needs-change` verdict:** Fix open blocking findings and push (triggering
+  an **incremental review**), or—when counter-evidence in PR comments, an
+  updated PR description, or a newly passing external check resolves the
+  concern on the same commit—use **Re-run all jobs** for a same-head
+  **incremental review** without pushing an empty commit. Re-running only `AI
+review gate` cannot clear `needs-change`.
+- **Comment-memory origin guard failure:** Pre-agent preparation verifies PR
+  issue comments via the GitHub API and fails closed before agent startup if
+  any non-`github-actions[bot]` comment (or bot comment missing a `gh-aw`
+  provenance marker) contains a `gh-aw-comment-memory` block, or if
+  materialized `ai-review-state.md` does not match a trusted bot comment.
+  Inspect the comment ID and URL reported in the `Prepare trusted review
+evidence` step log, remove the untrusted comment, and rerun.
 - **Model unavailable or substituted:** Choose a model available to Copilot CLI
   in Actions (or `auto`) on the default branch and trigger a fresh PR event.
 - **Failed stages or unrecovered specialist failure/timeout:** Inspect logs, fix

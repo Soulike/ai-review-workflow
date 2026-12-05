@@ -63,10 +63,11 @@ This repository ships a reusable workflow, not a published JavaScript library.
   review.test.ts                   Executable workflow gate, consistency, and installer/launcher tests
 reviewers/                         Built-in orthogonal specialist reviewer profiles (*.agent.md)
 scripts/                           Commands launched by workflows or package.json
-  prepare-review.ts                Verifies base/head revisions and stages prompt, specialists, and hook
+  prepare-review.ts                Verifies base/head revisions and comment-memory origin, cleans
+                                   unrelated memory files, and stages prompt, specialists, and hook
   specialist-guard-hook.ts         Executable Copilot CLI preToolUse guardrail hook for subagents
-  lib/                             Internal modules imported by those commands (including reviewers.ts,
-                                   specialist-guard.ts, and builtin-reviewers.test.ts)
+  lib/                             Internal modules imported by those commands (including
+                                   comment-memory.ts, reviewers.ts, specialist-guard.ts, and tests)
 docs/                              Consumer setup guides, repository conventions, and decisions
 package.json                       Shared local/CI command entrypoints
 pnpm-workspace.yaml                Workspace boundary isolating workflow runtime installs from consumers
@@ -85,9 +86,10 @@ in GitHub Actions:
 
 - [`scripts/prepare-review.ts`](scripts/prepare-review.ts) and the `scripts/lib/`
   modules it imports (such as
+  [`lib/comment-memory.ts`](scripts/lib/comment-memory.ts) and
   [`lib/reviewers.ts`](scripts/lib/reviewers.ts)) run in the `agent` job after
-  `pre-agent-steps` installs production `dependencies` (`vfile` and
-  `vfile-matter`) into `workflow/` via
+  `pre-agent-steps` installs production `dependencies` (`@octokit/rest`,
+  `vfile`, and `vfile-matter`) into `workflow/` via
   `pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts`.
   They may import declared production `dependencies` alongside Node built-ins
   and local `scripts/` modules. Keep `dependencies` minimal and audited; never
@@ -169,28 +171,37 @@ When changing workflow setup, preserve these implementation constraints:
   `mcp.tavily.com`). Native `network.allowed-input` adds the `network_allowed`
   input; the public interface forwards it unchanged and gh-aw merges additions
   before starting the firewall.
-- Workflow runtime dependency installation and specialist staging run during
-  `pre-agent-steps`: right after checking out `workflow`, the job sets up pnpm
-  from `workflow/package.json` (`pnpm/action-setup@v6` with
-  `package_json_file: workflow/package.json`) and installs production
-  `dependencies` (`vfile` and `vfile-matter`) into `workflow/` via
+- Workflow runtime dependency installation, comment-memory verification, and
+  specialist staging run during `pre-agent-steps` (after `gh-aw`'s
+  `Prepare comment memory files` step): right after checking out `workflow`,
+  the job sets up pnpm from `workflow/package.json` (`pnpm/action-setup@v6`
+  with `package_json_file: workflow/package.json`) and installs production
+  `dependencies` (`@octokit/rest`, `vfile`, and `vfile-matter`) into
+  `workflow/` via
   `pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts`
   (bounded to `workflow/` by [`pnpm-workspace.yaml`](pnpm-workspace.yaml) so a
   consumer repository's workspace file cannot redirect the install; never
-  installing consumer dependencies). `Prepare trusted review evidence`
-  then runs [`scripts/prepare-review.ts`](scripts/prepare-review.ts) and
-  [`scripts/lib/reviewers.ts`](scripts/lib/reviewers.ts) (parsing `.agent.md`
-  frontmatter with `vfile-matter`). Preparation loads built-in profiles from
-  `workflow/reviewers/`,
-  applies optional consumer overrides and additions from `reviewers-path` in the
-  exact `consumer` `base` checkout and `disabled-reviewers` exclusions, stages
-  the active set into `/tmp/gh-aw/.github/agents/` (emitting
-  `include-custom-instructions: true`, omitting `tools` so specialists inherit
-  all main-agent tools, and injecting `SPECIALIST_RUNTIME_PREAMBLE`), writes
-  `/tmp/gh-aw/active-reviewers.json` and the Copilot CLI hook config at
-  `$HOME/.copilot/hooks/ai-review-guardrails.json`, and clears unrelated
-  `.github/agents` and `.claude/agents` directories from `$GITHUB_WORKSPACE`
-  without modifying the `consumer` checkout.
+  installing consumer dependencies). `Prepare trusted review evidence` then
+  runs [`scripts/prepare-review.ts`](scripts/prepare-review.ts),
+  [`scripts/lib/comment-memory.ts`](scripts/lib/comment-memory.ts), and
+  [`scripts/lib/reviewers.ts`](scripts/lib/reviewers.ts). After verifying the
+  exact `base` checkout and PR `head` commit, preparation verifies via
+  `@octokit/rest` that every PR comment carrying a `gh-aw-comment-memory`
+  marker is authored by `github-actions[bot]` (`type: "Bot"`) with a `gh-aw`
+  provenance marker and that any materialized `ai-review-state.md` is a regular
+  file matching a trusted bot comment (failing closed before specialist staging
+  or workspace cleanup), then removes unrelated `*.md` files from
+  `/tmp/gh-aw/comment-memory/` so `tools.comment-memory` (`max: 1`) never hits
+  `completed_with_skips`. Preparation then loads built-in profiles from
+  `workflow/reviewers/`, applies optional consumer overrides and additions from
+  `reviewers-path` in the exact `consumer` `base` checkout and
+  `disabled-reviewers` exclusions, stages the active set into
+  `/tmp/gh-aw/.github/agents/` (emitting `include-custom-instructions: true`,
+  omitting `tools` so specialists inherit all main-agent tools, and injecting
+  `SPECIALIST_RUNTIME_PREAMBLE`), writes `/tmp/gh-aw/active-reviewers.json` and
+  the Copilot CLI hook config at `$HOME/.copilot/hooks/ai-review-guardrails.json`,
+  and clears unrelated `.github/agents` and `.claude/agents` directories from
+  `$GITHUB_WORKSPACE` without modifying the `consumer` checkout.
 - **Prompt-and-hook synchronization invariant:** Whenever subagent tool or
   delegation restrictions change, update `SPECIALIST_RUNTIME_PREAMBLE` and
   `HOOK_TOOL_MATCHER` in [`scripts/lib/reviewers.ts`](scripts/lib/reviewers.ts)
@@ -200,20 +211,26 @@ When changing workflow setup, preserve these implementation constraints:
   full-string regex against the complete tool name, and the hook exits non-zero
   (fail-closed) on malformed input or unreadable manifests.
 - Preserve the honest isolation boundary in
-  [ADR 0007](docs/adr/0007-retain-the-existing-agent-isolation-model.md) and
-  [ADR 0010](docs/adr/0010-use-main-and-specialist-reviewers.md): the
-  `preToolUse` hook enforces MCP tool boundaries (blocking `safeoutputs` calls
-  and recursive peer-specialist `task` dispatch for direct and nested
-  subagents), while non-invocation of shell-mounted MCP wrappers and
-  non-execution of candidate code remain instruction-level guardrails alongside
-  broad shell access for inspecting Git objects.
+  [ADR 0007](docs/adr/0007-retain-the-existing-agent-isolation-model.md),
+  [ADR 0010](docs/adr/0010-use-main-and-specialist-reviewers.md), and
+  [ADR 0011](docs/adr/0011-use-stateful-incremental-reviews-with-comment-memory.md):
+  the `preToolUse` hook enforces MCP tool boundaries (blocking `safeoutputs`
+  calls and recursive peer-specialist `task` dispatch for direct and nested
+  subagents), while non-invocation of shell-mounted MCP wrappers, non-execution
+  of candidate code, and barring **specialist reviewers** from reading or
+  writing `/tmp/gh-aw/comment-memory/` remain instruction-level guardrails
+  alongside broad shell access for inspecting Git objects.
 
-For verdict and publication changes, preserve the
-[stateless structured-result contract](docs/adr/0008-use-stateless-structured-review-results.md).
+For verdict, memory persistence, and publication changes, preserve the
+[structured-result contract](docs/adr/0008-use-stateless-structured-review-results.md)
+and [stateful incremental review contract](docs/adr/0011-use-stateful-incremental-reviews-with-comment-memory.md).
 Result validation consumes the result artifact, prerequisite job outcomes, and
-applied publication status. A successful publication job that skipped the
-required review cannot satisfy validation. Review prose and current PR state
-are not gate inputs.
+applied publication status. `safe_outputs` stays gated on
+`needs.record_review_verdict.result == 'success'` (alongside `detection`), so
+failed, cancelled, or `report_incomplete` runs never persist **review memory**.
+A successful publication job that skipped the required review or comment-memory
+item (`completed_with_skips`) cannot satisfy validation. Review prose is not a
+gate input.
 
 Keep result validation behind gh-aw's detection guard. Inside each compiled
 workflow, a separate leaf job uses `detection-gate: status-only` and

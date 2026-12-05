@@ -48,10 +48,16 @@ designing, or implementing a change.
   `HOOK_TOOL_MATCHER` in [`scripts/lib/reviewers.ts`](scripts/lib/reviewers.ts))
   in the same change.
 - **ADR 0007 enforcement boundary:** Preserve the documented boundary in
-  [ADR 0007](docs/adr/0007-retain-the-existing-agent-isolation-model.md) and
-  [ADR 0010](docs/adr/0010-use-main-and-specialist-reviewers.md). The
-  `preToolUse` hook enforces MCP tool boundaries (blocking `safeoutputs` calls
-  and recursive peer-specialist `task` dispatch for direct and nested
-  subagents), while non-invocation of shell-mounted MCP wrappers and
-  non-execution of candidate code remain instruction-level guardrails alongside
-  broad shell access.
+  [ADR 0007](docs/adr/0007-retain-the-existing-agent-isolation-model.md),
+  [ADR 0010](docs/adr/0010-use-main-and-specialist-reviewers.md), and
+  [ADR 0011](docs/adr/0011-use-stateful-incremental-reviews-with-comment-memory.md).
+  The `preToolUse` hook enforces MCP tool boundaries (blocking `safeoutputs`
+  calls and recursive peer-specialist `task` dispatch for direct and nested
+  subagents), while non-invocation of shell-mounted MCP wrappers, non-execution
+  of candidate code, and barring **specialist reviewers** from reading or
+  writing `/tmp/gh-aw/comment-memory/` remain instruction-level guardrails in
+  `SPECIALIST_RUNTIME_PREAMBLE` alongside broad shell access. Pre-agent
+  comment-memory origin verification and unrelated memory-file cleanup live in
+  [`scripts/lib/comment-memory.ts`](scripts/lib/comment-memory.ts) (invoked
+  from [`scripts/lib/prepare-review.ts`](scripts/lib/prepare-review.ts) before
+  specialist staging and workspace cleanup).
