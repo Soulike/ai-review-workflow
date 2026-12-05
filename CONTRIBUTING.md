@@ -63,10 +63,10 @@ This repository ships a reusable workflow, not a published JavaScript library.
   review.test.ts                   Executable workflow gate, consistency, and installer/launcher tests
 checklists/                        Built-in orthogonal review checklists (*.md)
 scripts/                           Commands launched by workflows or package.json
-  prepare-review.ts                Verifies base/head revisions and stages prompt, diff summary, checklists, and hook
+  prepare-review.ts                Verifies base/head revisions and comment-memory origin, and stages prompt, diff summary, checklists, and hook
   subagent-guard-hook.ts           Executable Copilot CLI preToolUse guardrail hook for subagents
   lib/                             Internal modules imported by those commands (including checklists.ts,
-                                   subagent-guard.ts, and builtin-checklists.test.ts)
+                                   comment-memory.ts, subagent-guard.ts, and builtin-checklists.test.ts)
 docs/                              Consumer setup guides, repository conventions, and decisions
 package.json                       Shared local/CI command entrypoints
 pnpm-workspace.yaml                Workspace boundary isolating workflow runtime installs from consumers
@@ -85,9 +85,10 @@ in GitHub Actions:
 
 - [`scripts/prepare-review.ts`](scripts/prepare-review.ts) and the `scripts/lib/`
   modules it imports (such as
-  [`lib/checklists.ts`](scripts/lib/checklists.ts)) run in the `agent` job after
-  `pre-agent-steps` installs production `dependencies` (`vfile` and
-  `vfile-matter`) into `workflow/` via
+  [`lib/checklists.ts`](scripts/lib/checklists.ts) and
+  [`lib/comment-memory.ts`](scripts/lib/comment-memory.ts)) run in the `agent`
+  job after `pre-agent-steps` installs production `dependencies`
+  (`@octokit/rest`, `vfile`, and `vfile-matter`) into `workflow/` via
   `pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts`.
   They may import declared production `dependencies` alongside Node built-ins
   and local `scripts/` modules. Keep `dependencies` minimal and audited; never
@@ -169,19 +170,25 @@ When changing workflow setup, preserve these implementation constraints:
   `mcp.tavily.com`). Native `network.allowed-input` adds the `network_allowed`
   input; the public interface forwards it unchanged and gh-aw merges additions
   before starting the firewall.
-- Workflow runtime dependency installation and checklist staging run during
-  `pre-agent-steps`: right after checking out `workflow`, the job sets up pnpm
-  from `workflow/package.json` (`pnpm/action-setup@v6` with
-  `package_json_file: workflow/package.json`) and installs production
-  `dependencies` (`vfile` and `vfile-matter`) into `workflow/` via
+- Workflow runtime dependency installation, comment-memory origin verification,
+  and checklist staging run during `pre-agent-steps`: right after checking out
+  `workflow`, the job sets up pnpm from `workflow/package.json`
+  (`pnpm/action-setup@v6` with `package_json_file: workflow/package.json`) and
+  installs production `dependencies` (`@octokit/rest`, `vfile`, and
+  `vfile-matter`) into `workflow/` via
   `pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts`
   (bounded to `workflow/` by [`pnpm-workspace.yaml`](pnpm-workspace.yaml) so a
   consumer repository's workspace file cannot redirect the install; never
   installing consumer dependencies). `Prepare trusted review evidence` then
-  runs [`scripts/prepare-review.ts`](scripts/prepare-review.ts) and
+  runs [`scripts/prepare-review.ts`](scripts/prepare-review.ts),
+  [`scripts/lib/comment-memory.ts`](scripts/lib/comment-memory.ts), and
   [`scripts/lib/checklists.ts`](scripts/lib/checklists.ts) (parsing checklist
   frontmatter with `vfile-matter`). Preparation verifies exact `base` and `head`
-  revisions, writes a read-only `base..head` diff summary to
+  revisions, fails closed via `@octokit/rest` if any non-trusted-bot PR comment
+  carries a `gh-aw-comment-memory` marker or if materialized
+  `ai-review-state.md` lacks a matching trusted bot comment, removes unrelated
+  `*.md` memory files so single-slot (`max: 1`) sync never yields
+  `completed_with_skips`, writes a read-only `base..head` diff summary to
   `/tmp/gh-aw/diff-summary.txt`, loads built-in checklists from
   `workflow/checklists/`, applies optional consumer overrides and additions
   from `checklists-path` in the exact `consumer` `base` checkout and
@@ -201,15 +208,20 @@ When changing workflow setup, preserve these implementation constraints:
   regex against the complete tool name, and the hook exits non-zero
   (fail-closed) on malformed input.
 - Preserve the honest isolation boundary in
-  [ADR 0007](docs/adr/0007-retain-the-existing-agent-isolation-model.md) and
-  [ADR 0011](docs/adr/0011-use-single-reviewer-with-progressive-review-checklists.md):
+  [ADR 0007](docs/adr/0007-retain-the-existing-agent-isolation-model.md),
+  [ADR 0011](docs/adr/0011-use-single-reviewer-with-progressive-review-checklists.md),
+  and
+  [ADR 0012](docs/adr/0012-use-stateful-incremental-reviews-with-comment-memory.md):
   the `preToolUse` hook enforces MCP tool boundaries (blocking `safeoutputs`
   calls for direct and nested subagents), while non-invocation of shell-mounted
-  MCP wrappers and non-execution of candidate code remain instruction-level
-  guardrails alongside broad shell access for inspecting Git objects.
+  MCP wrappers, non-execution of candidate code, and subagent non-access to
+  `/tmp/gh-aw/comment-memory/` remain instruction-level guardrails alongside
+  broad shell access for inspecting Git objects.
 
 For verdict and publication changes, preserve the
-[stateless structured-result contract](docs/adr/0008-use-stateless-structured-review-results.md).
+[structured-result contract](docs/adr/0008-use-stateless-structured-review-results.md)
+and the
+[stateful incremental-review memory contract](docs/adr/0012-use-stateful-incremental-reviews-with-comment-memory.md).
 Result validation consumes the result artifact, prerequisite job outcomes, and
 applied publication status. A successful publication job that skipped the
 required review cannot satisfy validation. Review prose and current PR state
@@ -269,10 +281,12 @@ commit them with the corresponding source before rerunning `pnpm check`.
 tests for process contracts and cross-module wiring—for example,
 [`scripts/lib/builtin-checklists.test.ts`](scripts/lib/builtin-checklists.test.ts)
 validates [`checklists/`](checklists/) through the production checklist loader,
-[`scripts/lib/checklists.test.ts`](scripts/lib/checklists.test.ts) and
-[`scripts/lib/prepare-review.test.ts`](scripts/lib/prepare-review.test.ts) cover
-checklist parsing, containment, staging, diff-summary generation, and
-`base`-only cross-repository isolation, and
+[`scripts/lib/checklists.test.ts`](scripts/lib/checklists.test.ts),
+[`scripts/lib/prepare-review.test.ts`](scripts/lib/prepare-review.test.ts), and
+[`scripts/prepare-review-cli.test.ts`](scripts/prepare-review-cli.test.ts)
+cover checklist parsing, containment, staging, comment-memory origin
+verification and slot cleanup, diff-summary generation, and `base`-only
+cross-repository isolation, and
 [`scripts/subagent-guard-hook-cli.test.ts`](scripts/subagent-guard-hook-cli.test.ts)
 exercises the executable `preToolUse` hook over stdin/stdout. Each test should
 detect a distinct realistic fault. Keep independent expected results and a valid

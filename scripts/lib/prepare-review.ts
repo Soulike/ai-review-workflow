@@ -6,6 +6,10 @@ import {
   type StagedChecklistsResult,
 } from "./checklists.ts";
 import {
+  verifyAndCleanCommentMemory,
+  type CommentMemoryVerificationResult,
+} from "./comment-memory.ts";
+import {
   loadReviewSettings,
   type ReviewSettings,
   type ReviewSettingsInput,
@@ -15,8 +19,15 @@ import type { ReviewTarget } from "./review-target.ts";
 const executeFile = promisify(execFile);
 const DIFF_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
+export type PrepareReviewCommentMemoryOptions = {
+  readonly repository: string;
+  readonly apiBaseUrl?: string;
+  readonly commentMemoryDir?: string;
+};
+
 export type PreparedReview = ReviewSettings & {
   readonly diffSummary: string;
+  readonly commentMemory: CommentMemoryVerificationResult;
 };
 
 export type PreparedReviewWithChecklists = PreparedReview & {
@@ -40,12 +51,14 @@ export async function prepareReview(
   inputs: ReviewSettingsInput,
   target: ReviewTarget,
   token: string,
+  commentMemory: PrepareReviewCommentMemoryOptions,
 ): Promise<PreparedReview>;
 export async function prepareReview(
   repositoryRoot: string,
   inputs: ReviewSettingsInput,
   target: ReviewTarget,
   token: string,
+  commentMemory: PrepareReviewCommentMemoryOptions,
   checklists: ChecklistPreparationOptions,
 ): Promise<PreparedReviewWithChecklists>;
 export async function prepareReview(
@@ -53,6 +66,7 @@ export async function prepareReview(
   inputs: ReviewSettingsInput,
   target: ReviewTarget,
   token: string,
+  commentMemory: PrepareReviewCommentMemoryOptions,
   checklists?: ChecklistPreparationOptions,
 ): Promise<PreparedReview | PreparedReviewWithChecklists> {
   const settings = await loadReviewSettings(inputs, repositoryRoot);
@@ -93,6 +107,17 @@ export async function prepareReview(
     );
   }
   await git("cat-file", "-e", `${target.expectedHeadSha}^{commit}`);
+  const verifiedCommentMemory = await verifyAndCleanCommentMemory({
+    repository: commentMemory.repository,
+    prNumber: target.prNumber,
+    token,
+    ...(commentMemory.apiBaseUrl !== undefined
+      ? { apiBaseUrl: commentMemory.apiBaseUrl }
+      : {}),
+    ...(commentMemory.commentMemoryDir !== undefined
+      ? { commentMemoryDir: commentMemory.commentMemoryDir }
+      : {}),
+  });
   const rawDiffStat = await git(
     "-c",
     "core.quotepath=false",
@@ -105,6 +130,7 @@ export async function prepareReview(
   const prepared: PreparedReview = {
     ...settings,
     diffSummary: formatDiffSummary(target, rawDiffStat),
+    commentMemory: verifiedCommentMemory,
   };
   if (checklists === undefined) {
     return prepared;

@@ -26,6 +26,7 @@ try {
       "checklists-index": { type: "string" },
       "review-prompt-output": { type: "string" },
       "diff-summary-output": { type: "string" },
+      "comment-memory-dir": { type: "string" },
     },
   });
   const repositoryRoot = values["repository-root"];
@@ -34,6 +35,8 @@ try {
   }
 
   const workspaceRoot = values["workspace-root"];
+  const commentMemoryDir = values["comment-memory-dir"];
+  const apiBaseUrl = process.env.GITHUB_API_URL;
   const reviewPromptOutput =
     values["review-prompt-output"] ?? "/tmp/gh-aw/repository-review-prompt.md";
   const diffSummaryOutput =
@@ -47,6 +50,11 @@ try {
     },
     readReviewTarget(),
     process.env.GITHUB_TOKEN ?? "",
+    {
+      repository: process.env.GITHUB_REPOSITORY ?? "",
+      ...(apiBaseUrl !== undefined ? { apiBaseUrl } : {}),
+      ...(commentMemoryDir !== undefined ? { commentMemoryDir } : {}),
+    },
     {
       builtinChecklistsDir:
         values["builtin-checklists-dir"] ?? DEFAULT_BUILTIN_CHECKLISTS_DIR,

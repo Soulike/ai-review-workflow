@@ -5,6 +5,10 @@ env:
 
 tools:
   bash: [":*"]
+  comment-memory:
+    memory-id: ai-review-state
+    max: 1
+    target: triggering
   github:
     mode: local
     read-only: true
@@ -58,6 +62,8 @@ pre-agent-steps:
   - name: Prepare trusted review evidence
     env:
       GITHUB_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      GITHUB_API_URL: ${{ github.api_url }}
       AI_REVIEW_MODEL: ${{ inputs.model }}
       AI_REVIEW_REASONING_EFFORT: ${{ inputs.reasoning-effort }}
       AI_REVIEW_PROMPT_PATH: ${{ inputs.review-prompt-path }}

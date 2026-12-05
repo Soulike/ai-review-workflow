@@ -511,7 +511,7 @@ for (const workflowFile of compiledWorkflows) {
       [
         "--input-type=module",
         "-e",
-        'import { VFile } from "vfile"; import { matter } from "vfile-matter"; if (typeof VFile !== "function" || typeof matter !== "function") process.exit(1);',
+        'import { Octokit } from "@octokit/rest"; import { VFile } from "vfile"; import { matter } from "vfile-matter"; if (typeof Octokit !== "function" || typeof VFile !== "function" || typeof matter !== "function") process.exit(1);',
       ],
       { cwd: workflowDir },
     );
