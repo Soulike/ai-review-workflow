@@ -14,9 +14,9 @@ import path from "node:path";
 import test from "node:test";
 
 import {
-  loadChecklistsFromDirectory,
+  loadConsumerChecklists,
   parseChecklist,
-  prepareChecklists,
+  stageConsumerChecklists,
 } from "./checklists.ts";
 
 test("parses valid review checklists across supported YAML scalar forms", () => {
@@ -184,11 +184,13 @@ test("enforces checklists-path containment, fail-closed markdown validation, sym
   const root = await mkdtemp(path.join(os.tmpdir(), "checklists-path-"));
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  const builtinDir = path.join(root, "builtin");
   const consumerRepo = path.join(root, "consumer");
   const outsideDir = path.join(root, "outside-checklists");
-  const stagingRoot = path.join(root, "staging");
-  await mkdir(builtinDir, { recursive: true });
+  const stagingChecklistsDir = path.join(
+    root,
+    "staging",
+    "consumer-checklists",
+  );
   await mkdir(path.join(consumerRepo, "custom-checklists"), {
     recursive: true,
   });
@@ -202,10 +204,6 @@ test("enforces checklists-path containment, fail-closed markdown validation, sym
   const validChecklist = (id: string, desc: string) =>
     `---\nname: ${id}\ndescription: ${desc}\n---\nInspect ${id}.\n`;
 
-  await writeFile(
-    path.join(builtinDir, "correctness.md"),
-    validChecklist("correctness", "Check correctness."),
-  );
   await writeFile(
     path.join(outsideDir, "escaped.md"),
     validChecklist("escaped", "Should never be loaded."),
@@ -225,9 +223,9 @@ test("enforces checklists-path containment, fail-closed markdown validation, sym
   );
 
   // Positive control: valid relative directory ignores non-.md files and accepts in-repo symlink
-  const loaded = await loadChecklistsFromDirectory(
-    path.join(consumerRepo, "custom-checklists"),
+  const loaded = await loadConsumerChecklists(
     consumerRepo,
+    "custom-checklists",
   );
   assert.deepEqual(
     loaded.map((checklist) => checklist.id),
@@ -235,13 +233,9 @@ test("enforces checklists-path containment, fail-closed markdown validation, sym
   );
 
   const runWithChecklistsPath = (checklistsPath: string) =>
-    prepareChecklists(consumerRepo, {
-      builtinChecklistsDir: builtinDir,
+    stageConsumerChecklists(consumerRepo, {
       checklistsPath,
-      disabledChecklists: undefined,
-      stagingChecklistsDir: path.join(stagingRoot, "checklists"),
-      checklistsIndexPath: path.join(stagingRoot, "checklists-index.md"),
-      hookConfigPath: path.join(stagingRoot, "hooks.json"),
+      stagingChecklistsDir,
     });
 
   // Fail closed when a directory contains an invalid *.md file such as README.md
@@ -311,181 +305,29 @@ test("enforces checklists-path containment, fail-closed markdown validation, sym
       /checklists-path/u,
     );
   }
+
+  // Failed validations must not create the staging directory
+  await assert.rejects(readdir(stagingChecklistsDir), { code: "ENOENT" });
 });
 
-test("validates disabled-checklists and enforces a non-empty checklist pool", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "checklists-disabled-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-
-  const builtinDir = path.join(root, "builtin");
-  const consumerRepo = path.join(root, "consumer");
-  const stagingRoot = path.join(root, "staging");
-  await mkdir(builtinDir, { recursive: true });
-  await mkdir(path.join(consumerRepo, "custom"), { recursive: true });
-
-  await writeFile(
-    path.join(builtinDir, "correctness.md"),
-    "---\ndescription: Check correctness.\n---\nCorrectness body.\n",
-  );
-  await writeFile(
-    path.join(builtinDir, "frontend-web.md"),
-    "---\ndescription: Check frontend.\n---\nFrontend body.\n",
-  );
-  await writeFile(
-    path.join(consumerRepo, "custom", "frontend-web.md"),
-    "---\ndescription: Override frontend.\n---\nCustom frontend body.\n",
-  );
-  await writeFile(
-    path.join(consumerRepo, "custom", "only-custom.md"),
-    "---\ndescription: Custom domain.\n---\nCustom domain body.\n",
-  );
-
-  const run = (
-    disabledChecklists: string | undefined,
-    checklistsPath: string | undefined = undefined,
-  ) =>
-    prepareChecklists(consumerRepo, {
-      builtinChecklistsDir: builtinDir,
-      checklistsPath,
-      disabledChecklists,
-      stagingChecklistsDir: path.join(stagingRoot, "checklists"),
-      checklistsIndexPath: path.join(stagingRoot, "checklists-index.md"),
-      hookConfigPath: path.join(stagingRoot, "hooks.json"),
-    });
-
-  await assert.rejects(run("frontend-web,"), /empty checklist entries/u);
-  await assert.rejects(run(",frontend-web"), /empty checklist entries/u);
-  await assert.rejects(
-    run("frontend-web, frontend-web"),
-    /duplicate checklist identifier "frontend-web"/u,
-  );
-  await assert.rejects(
-    run("unknown-checklist"),
-    /unknown built-in checklist "unknown-checklist"/u,
-  );
-  await assert.rejects(
-    run("correctness, frontend-web"),
-    /At least one review checklist must remain enabled/u,
-  );
-
-  const reduced = await run(" frontend-web ");
-  assert.deepEqual(
-    reduced.activeChecklists.map((item) => ({
-      id: item.id,
-      source: item.source,
-    })),
-    [{ id: "correctness", source: "builtin" }],
-  );
-
-  const disabledOverridden = await run("frontend-web", "custom");
-  assert.deepEqual(
-    disabledOverridden.activeChecklists.map((item) => ({
-      id: item.id,
-      source: item.source,
-    })),
-    [
-      { id: "correctness", source: "builtin" },
-      { id: "only-custom", source: "consumer" },
-    ],
-  );
-
-  const customOnly = await run("correctness, frontend-web", "custom");
-  assert.deepEqual(
-    customOnly.activeChecklists.map((item) => ({
-      id: item.id,
-      source: item.source,
-    })),
-    [{ id: "only-custom", source: "consumer" }],
-  );
-
-  await rm(path.join(consumerRepo, "custom", "only-custom.md"));
-  await assert.rejects(
-    run("correctness, frontend-web", "custom"),
-    /At least one review checklist must remain enabled/u,
-  );
-});
-
-test("merges overrides, stages checklist bodies and compact index, writes safeoutputs-only hook config, and cleans workspace agents", async (t) => {
+test("stages additive consumer checklists with consumer:<id> identifiers and cleans stale files when omitted", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "checklists-stage-"));
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  const builtinDir = path.join(root, "builtin");
-  const workspaceRoot = path.join(root, "workspace");
-  const consumerRepo = path.join(workspaceRoot, "consumer");
-  const stagingChecklistsDir = path.join(root, "gh-aw", "checklists");
-  const checklistsIndexPath = path.join(root, "gh-aw", "checklists-index.md");
-  const hookConfigPath = path.join(
-    root,
-    "home",
-    ".copilot",
-    "hooks",
-    "ai-review-guardrails.json",
-  );
-  const hookScriptPath = path.join(
-    root,
-    "workflow's scripts",
-    "subagent-guard-hook.ts",
-  );
+  const consumerRepo = path.join(root, "consumer");
+  const stagingChecklistsDir = path.join(root, "gh-aw", "consumer-checklists");
 
-  await mkdir(builtinDir, { recursive: true });
   await mkdir(path.join(consumerRepo, "review-checklists"), {
     recursive: true,
   });
-  await mkdir(path.join(consumerRepo, ".github", "agents"), {
-    recursive: true,
-  });
-  await mkdir(path.join(consumerRepo, ".claude", "agents"), {
-    recursive: true,
-  });
-  await mkdir(path.join(workspaceRoot, ".github", "agents"), {
-    recursive: true,
-  });
-  await mkdir(path.join(workspaceRoot, ".github", "workflows"), {
-    recursive: true,
-  });
-  await mkdir(path.join(workspaceRoot, ".claude", "agents"), {
-    recursive: true,
-  });
   await mkdir(stagingChecklistsDir, { recursive: true });
-
   await writeFile(
     path.join(stagingChecklistsDir, "stale-old.md"),
     "stale content",
   );
-  await writeFile(
-    path.join(workspaceRoot, ".github", "agents", "coder.agent.md"),
-    "unrelated workspace github agent",
-  );
-  await writeFile(
-    path.join(workspaceRoot, ".github", "workflows", "ci.yml"),
-    "keep me",
-  );
-  await writeFile(
-    path.join(workspaceRoot, ".claude", "agents", "helper.md"),
-    "unrelated workspace claude agent",
-  );
-  await writeFile(
-    path.join(consumerRepo, ".github", "agents", "coder.agent.md"),
-    "consumer checkout must stay untouched",
-  );
-  await writeFile(
-    path.join(consumerRepo, ".claude", "agents", "helper.md"),
-    "consumer claude dir must stay untouched",
-  );
 
-  await writeFile(
-    path.join(builtinDir, "correctness.md"),
-    "---\nname: correctness\ndescription: Built-in correctness review.\n---\n# Correctness checklist\n\nBuilt-in correctness body.\n",
-  );
-  await writeFile(
-    path.join(builtinDir, "security.md"),
-    "---\nname: security\ndescription: Built-in security review.\n---\nBuilt-in security body.\n",
-  );
-  await writeFile(
-    path.join(builtinDir, "frontend-web.md"),
-    "---\nname: frontend-web\ndescription: Built-in frontend review.\n---\nBuilt-in frontend body.\n",
-  );
-
+  // Includes a filename ("security.md") matching an internal built-in checklist name:
+  // treated strictly additively under consumer:security with no override semantics.
   await writeFile(
     path.join(consumerRepo, "review-checklists", "security.md"),
     [
@@ -497,7 +339,7 @@ test("merges overrides, stages checklist bodies and compact index, writes safeou
       "---",
       "# Custom security checklist",
       "",
-      "Consumer replacement security instructions.",
+      "Consumer additive security instructions.",
       "",
     ].join("\n"),
   );
@@ -506,49 +348,45 @@ test("merges overrides, stages checklist bodies and compact index, writes safeou
     "---\ndescription: Review ledger invariants.\n---\nVerify billing math.\n",
   );
 
-  const result = await prepareChecklists(consumerRepo, {
-    builtinChecklistsDir: builtinDir,
+  const staged = await stageConsumerChecklists(consumerRepo, {
     checklistsPath: "review-checklists",
-    disabledChecklists: "frontend-web",
     stagingChecklistsDir,
-    checklistsIndexPath,
-    hookConfigPath,
-    hookScriptPath,
-    workspaceRoot,
   });
 
   assert.deepEqual(
-    result.activeChecklists.map((item) => ({
+    staged.checklists.map((item) => ({
       id: item.id,
-      source: item.source,
+      displayId: item.displayId,
+      stagedPath: item.stagedPath,
     })),
     [
-      { id: "billing", source: "consumer" },
-      { id: "correctness", source: "builtin" },
-      { id: "security", source: "consumer-override" },
+      {
+        id: "billing",
+        displayId: "consumer:billing",
+        stagedPath: path.join(stagingChecklistsDir, "billing.md"),
+      },
+      {
+        id: "security",
+        displayId: "consumer:security",
+        stagedPath: path.join(stagingChecklistsDir, "security.md"),
+      },
     ],
   );
 
-  // Only clean Markdown checklist bodies staged (no .agent.md, no specialist preamble)
   assert.deepEqual((await readdir(stagingChecklistsDir)).sort(), [
     "billing.md",
-    "correctness.md",
     "security.md",
   ]);
-  const stagedSecurity = await readFile(
-    path.join(stagingChecklistsDir, "security.md"),
-    "utf8",
-  );
   assert.equal(
-    stagedSecurity,
-    "# Custom security checklist\n\nConsumer replacement security instructions.\n",
+    await readFile(path.join(stagingChecklistsDir, "security.md"), "utf8"),
+    "# Custom security checklist\n\nConsumer additive security instructions.\n",
   );
 
-  // Compact Markdown index includes IDs, exact staged paths, and descriptions (preserving multiline descriptions)
-  const indexContent = await readFile(checklistsIndexPath, "utf8");
-  assert.match(indexContent, /`billing`/u);
+  assert.ok(staged.indexSection !== null);
+  assert.match(staged.indexSection, /`consumer:billing`/u);
+  assert.match(staged.indexSection, /`consumer:security`/u);
   assert.match(
-    indexContent,
+    staged.indexSection,
     new RegExp(
       path
         .join(stagingChecklistsDir, "security.md")
@@ -557,118 +395,16 @@ test("merges overrides, stages checklist bodies and compact index, writes safeou
     ),
   );
   assert.match(
-    indexContent,
+    staged.indexSection,
     /Custom security: check "tenant" isolation & #secrets\./u,
   );
-  assert.match(indexContent, /Skip cosmetic layout edits\./u);
-  assert.doesNotMatch(indexContent, /frontend-web/u);
-  assert.doesNotMatch(indexContent, /Built-in security body/u);
+  assert.match(staged.indexSection, /Skip cosmetic layout edits\./u);
 
-  // Slimmed preToolUse hook config matches safeoutputs only and takes no manifest arg
-  const hookConfig: unknown = JSON.parse(
-    await readFile(hookConfigPath, "utf8"),
-  );
-  const expectedHookScriptArg = path.join(
-    root,
-    "workflow'\\''s scripts",
-    "subagent-guard-hook.ts",
-  );
-  assert.deepEqual(hookConfig, {
-    version: 1,
-    hooks: {
-      preToolUse: [
-        {
-          type: "command",
-          bash: `"\${GH_AW_NODE_BIN:-node}" '${expectedHookScriptArg}'`,
-          matcher: "safeoutputs[-/_].*",
-        },
-      ],
-    },
+  // When checklists-path is omitted or blank, clear stale staged files and emit no index section
+  const cleared = await stageConsumerChecklists(consumerRepo, {
+    checklistsPath: "   ",
+    stagingChecklistsDir,
   });
-
-  // Root workspace agent directories cleaned while workflows and consumer checkout remain untouched
-  await assert.rejects(readdir(path.join(workspaceRoot, ".github", "agents")), {
-    code: "ENOENT",
-  });
-  await assert.rejects(readdir(path.join(workspaceRoot, ".claude", "agents")), {
-    code: "ENOENT",
-  });
-  assert.equal(
-    await readFile(
-      path.join(workspaceRoot, ".github", "workflows", "ci.yml"),
-      "utf8",
-    ),
-    "keep me",
-  );
-  assert.equal(
-    await readFile(
-      path.join(consumerRepo, ".github", "agents", "coder.agent.md"),
-      "utf8",
-    ),
-    "consumer checkout must stay untouched",
-  );
-  assert.equal(
-    await readFile(
-      path.join(consumerRepo, ".claude", "agents", "helper.md"),
-      "utf8",
-    ),
-    "consumer claude dir must stay untouched",
-  );
-});
-
-test("refuses workspace cleanup when workspace-root resolves to or inside the consumer checkout", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "checklists-workspace-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-
-  const builtinDir = path.join(root, "builtin");
-  const consumerRepo = path.join(root, "consumer");
-  const consumerSymlink = path.join(root, "consumer-link");
-  const stagingRoot = path.join(root, "staging");
-
-  await mkdir(builtinDir, { recursive: true });
-  await mkdir(path.join(consumerRepo, ".github", "agents"), {
-    recursive: true,
-  });
-  await writeFile(
-    path.join(builtinDir, "correctness.md"),
-    "---\ndescription: Check correctness.\n---\nBody.\n",
-  );
-  await writeFile(
-    path.join(consumerRepo, ".github", "agents", "keep.agent.md"),
-    "must not be deleted",
-  );
-  await symlink(consumerRepo, consumerSymlink);
-
-  const consumerNested = path.join(consumerRepo, "nested-workspace");
-  await mkdir(consumerNested, { recursive: true });
-
-  for (const dangerousWorkspace of [
-    consumerRepo,
-    consumerSymlink,
-    consumerNested,
-  ]) {
-    await assert.rejects(
-      prepareChecklists(consumerRepo, {
-        builtinChecklistsDir: builtinDir,
-        checklistsPath: undefined,
-        disabledChecklists: undefined,
-        stagingChecklistsDir: path.join(stagingRoot, "checklists"),
-        checklistsIndexPath: path.join(stagingRoot, "checklists-index.md"),
-        hookConfigPath: path.join(stagingRoot, "hooks.json"),
-        workspaceRoot: dangerousWorkspace,
-      }),
-      /workspace-root must not resolve to or inside the consumer repository checkout/u,
-    );
-  }
-
-  assert.equal(
-    await readFile(
-      path.join(consumerRepo, ".github", "agents", "keep.agent.md"),
-      "utf8",
-    ),
-    "must not be deleted",
-  );
-  await assert.rejects(readdir(path.join(stagingRoot, "checklists")), {
-    code: "ENOENT",
-  });
+  assert.deepEqual(cleared, { checklists: [], indexSection: null });
+  await assert.rejects(readdir(stagingChecklistsDir), { code: "ENOENT" });
 });

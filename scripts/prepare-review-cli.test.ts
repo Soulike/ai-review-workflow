@@ -40,17 +40,19 @@ async function startGitHubApiServer(
   return `http://127.0.0.1:${address.port}`;
 }
 
-test("prepare-review CLI wires env vars, verifies and cleans comment memory, stages checklists, writes diff summary and default home hook config, and cleans workspace", async (t) => {
+test("prepare-review CLI wires env vars, computes three-dot diff, embeds additive consumer checklists in repository-review-prompt.md, writes hook config, and cleans workspace", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "prepare-review-cli-"));
   t.after(() => rm(root, { recursive: true, force: true }));
 
   const source = path.join(root, "source");
   const workspace = path.join(root, "workspace");
   const consumer = path.join(workspace, "consumer");
-  const builtinDir = path.join(workspace, "workflow", "checklists");
   const homeDir = path.join(root, "home");
-  const stagingChecklistsDir = path.join(root, "staging", "checklists");
-  const indexPath = path.join(root, "staging", "checklists-index.md");
+  const stagingChecklistsDir = path.join(
+    root,
+    "staging",
+    "consumer-checklists",
+  );
   const promptOutput = path.join(
     root,
     "staging",
@@ -106,33 +108,36 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
     "Unrelated agent.\n",
   );
   await writeFile(
+    path.join(source, "custom-checklists", "security.md"),
+    "---\ndescription: Additive custom security checklist.\n---\nCheck custom security.\n",
+  );
+  await writeFile(
     path.join(source, "custom-checklists", "domain.md"),
     "---\ndescription: Custom domain checklist.\n---\nCheck custom domain.\n",
   );
   await git(source, "add", ".");
-  await git(source, "commit", "-qm", "base");
-  const baseSha = await git(source, "rev-parse", "HEAD");
+  await git(source, "commit", "-qm", "fork");
+  const mergeBaseSha = await git(source, "rev-parse", "HEAD");
 
+  // PR branch change
+  await git(source, "checkout", "-q", "-b", "feature");
   await writeFile(path.join(source, "change.txt"), "pr change\n");
   await git(source, "add", ".");
   await git(source, "commit", "-qm", "head");
   const headSha = await git(source, "rev-parse", "HEAD");
   await git(source, "update-ref", "refs/pull/7/head", headSha);
 
+  // Target branch advances after fork
+  await git(source, "checkout", "-q", "-");
+  await writeFile(path.join(source, "main-only.txt"), "target advance\n");
+  await git(source, "add", ".");
+  await git(source, "commit", "-qm", "base tip");
+  const baseSha = await git(source, "rev-parse", "HEAD");
+
   await execute("git", ["clone", "--quiet", source, workspace]);
   await git(workspace, "checkout", "--quiet", baseSha);
   await execute("git", ["clone", "--quiet", source, consumer]);
   await git(consumer, "checkout", "--quiet", baseSha);
-  await mkdir(builtinDir, { recursive: true });
-
-  await writeFile(
-    path.join(builtinDir, "correctness.md"),
-    "---\ndescription: Built-in correctness.\n---\nCheck correctness.\n",
-  );
-  await writeFile(
-    path.join(builtinDir, "frontend-web.md"),
-    "---\ndescription: Built-in frontend.\n---\nCheck frontend.\n",
-  );
 
   const { stdout } = await execute(
     process.execPath,
@@ -142,12 +147,8 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
       consumer,
       "--workspace-root",
       workspace,
-      "--builtin-checklists-dir",
-      builtinDir,
       "--staging-checklists-dir",
       stagingChecklistsDir,
-      "--checklists-index",
-      indexPath,
       "--review-prompt-output",
       promptOutput,
       "--diff-summary-output",
@@ -162,7 +163,6 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
         AI_REVIEW_REASONING_EFFORT: "high",
         AI_REVIEW_PROMPT_PATH: "review.md",
         AI_REVIEW_CHECKLISTS_PATH: "custom-checklists",
-        AI_REVIEW_DISABLED_CHECKLISTS: "frontend-web",
         AI_REVIEW_BASE_SHA: baseSha,
         AI_REVIEW_HEAD_SHA: headSha,
         AI_REVIEW_PR_NUMBER: "7",
@@ -173,21 +173,35 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
     },
   );
 
-  assert.match(stdout, /staged 2 review checklist/u);
-  assert.equal(await readFile(promptOutput, "utf8"), "CLI base prompt.\n");
+  assert.match(stdout, /staged 2 additive consumer review checklist/u);
+  const promptText = await readFile(promptOutput, "utf8");
+  assert.match(
+    promptText,
+    /^CLI base prompt\.\n\n## Additional consumer review checklists/u,
+  );
+  assert.match(promptText, /`consumer:domain`/u);
+  assert.match(promptText, /`consumer:security`/u);
+
+  // No standalone checklists-index.md file is created
+  const stagingEntries = (await readdir(path.join(root, "staging"))).sort();
+  assert.ok(!stagingEntries.includes("checklists-index.md"));
+
   const diffSummary = await readFile(diffSummaryOutput, "utf8");
   assert.match(diffSummary, new RegExp(`Base SHA: ${baseSha}`, "u"));
+  assert.match(diffSummary, new RegExp(`Merge Base SHA: ${mergeBaseSha}`, "u"));
   assert.match(diffSummary, new RegExp(`Head SHA: ${headSha}`, "u"));
+  assert.match(
+    diffSummary,
+    new RegExp(`Comparison: ${mergeBaseSha}\\.\\.${headSha}`, "u"),
+  );
   assert.match(diffSummary, /change\.txt/u);
+  assert.doesNotMatch(diffSummary, /main-only\.txt/u);
+
   assert.deepEqual((await readdir(stagingChecklistsDir)).sort(), [
-    "correctness.md",
     "domain.md",
+    "security.md",
   ]);
   assert.deepEqual(await readdir(commentMemoryDir), ["ai-review-state.md"]);
-  const indexText = await readFile(indexPath, "utf8");
-  assert.match(indexText, /`correctness`/u);
-  assert.match(indexText, /`domain`/u);
-  assert.doesNotMatch(indexText, /frontend-web/u);
 
   // Verify default $HOME/.copilot/hooks/ai-review-guardrails.json was written
   const defaultHookConfig: unknown = JSON.parse(
@@ -213,7 +227,71 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
     "Unrelated agent.\n",
   );
 
-  // Invalid checklist setting reports clean error on stderr with exit code 1
+  // Omitted checklists-path still cleans stale staged checklists, omits index section, writes hook config, and cleans workspace agents
+  await mkdir(path.join(workspace, ".github", "agents"), { recursive: true });
+  await writeFile(
+    path.join(workspace, ".github", "agents", "recreated.agent.md"),
+    "should be cleaned even when checklists-path is omitted\n",
+  );
+  await rm(
+    path.join(homeDir, ".copilot", "hooks", "ai-review-guardrails.json"),
+  );
+
+  const { stdout: withoutChecklistsStdout } = await execute(
+    process.execPath,
+    [
+      entrypoint,
+      "--repository-root",
+      consumer,
+      "--workspace-root",
+      workspace,
+      "--staging-checklists-dir",
+      stagingChecklistsDir,
+      "--review-prompt-output",
+      promptOutput,
+      "--diff-summary-output",
+      diffSummaryOutput,
+      "--comment-memory-dir",
+      commentMemoryDir,
+    ],
+    {
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: homeDir,
+        AI_REVIEW_REASONING_EFFORT: "high",
+        AI_REVIEW_PROMPT_PATH: "review.md",
+        AI_REVIEW_BASE_SHA: baseSha,
+        AI_REVIEW_HEAD_SHA: headSha,
+        AI_REVIEW_PR_NUMBER: "7",
+        GITHUB_TOKEN: "fake-token",
+        GITHUB_REPOSITORY: "octo/cli",
+        GITHUB_API_URL: apiBaseUrl,
+      },
+    },
+  );
+  assert.match(
+    withoutChecklistsStdout,
+    /no custom consumer review checklists/u,
+  );
+  assert.equal(await readFile(promptOutput, "utf8"), "CLI base prompt.\n");
+  await assert.rejects(readdir(stagingChecklistsDir), { code: "ENOENT" });
+  await assert.rejects(readdir(path.join(workspace, ".github", "agents")), {
+    code: "ENOENT",
+  });
+  const recreatedHookConfig: unknown = JSON.parse(
+    await readFile(
+      path.join(homeDir, ".copilot", "hooks", "ai-review-guardrails.json"),
+      "utf8",
+    ),
+  );
+  assert(
+    typeof recreatedHookConfig === "object" &&
+      recreatedHookConfig !== null &&
+      "version" in recreatedHookConfig &&
+      recreatedHookConfig.version === 1,
+  );
+
+  // Invalid checklists-path reports clean error on stderr with exit code 1
   await assert.rejects(
     execute(
       process.execPath,
@@ -221,12 +299,8 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
         entrypoint,
         "--repository-root",
         consumer,
-        "--builtin-checklists-dir",
-        builtinDir,
         "--staging-checklists-dir",
         stagingChecklistsDir,
-        "--checklists-index",
-        indexPath,
         "--review-prompt-output",
         promptOutput,
         "--diff-summary-output",
@@ -239,7 +313,7 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
           PATH: process.env.PATH ?? "",
           HOME: homeDir,
           AI_REVIEW_REASONING_EFFORT: "high",
-          AI_REVIEW_DISABLED_CHECKLISTS: "unknown-builtin",
+          AI_REVIEW_CHECKLISTS_PATH: "does-not-exist",
           AI_REVIEW_BASE_SHA: baseSha,
           AI_REVIEW_HEAD_SHA: headSha,
           AI_REVIEW_PR_NUMBER: "7",
@@ -253,7 +327,7 @@ test("prepare-review CLI wires env vars, verifies and cleans comment memory, sta
       assert(error instanceof Error);
       assert("code" in error && error.code === 1);
       assert("stderr" in error && typeof error.stderr === "string");
-      assert.match(error.stderr, /unknown built-in checklist/u);
+      assert.match(error.stderr, /checklists-path/u);
       assert("stdout" in error && error.stdout === "");
       return true;
     },
@@ -269,10 +343,12 @@ test("prepare-review CLI fails closed before staging or workspace cleanup on spo
   const source = path.join(root, "source");
   const workspace = path.join(root, "workspace");
   const consumer = path.join(workspace, "consumer");
-  const builtinDir = path.join(workspace, "workflow", "checklists");
   const homeDir = path.join(root, "home");
-  const stagingChecklistsDir = path.join(root, "staging", "checklists");
-  const indexPath = path.join(root, "staging", "checklists-index.md");
+  const stagingChecklistsDir = path.join(
+    root,
+    "staging",
+    "consumer-checklists",
+  );
   const promptOutput = path.join(
     root,
     "staging",
@@ -311,11 +387,6 @@ test("prepare-review CLI fails closed before staging or workspace cleanup on spo
   await git(workspace, "checkout", "--quiet", baseSha);
   await execute("git", ["clone", "--quiet", source, consumer]);
   await git(consumer, "checkout", "--quiet", baseSha);
-  await mkdir(builtinDir, { recursive: true });
-  await writeFile(
-    path.join(builtinDir, "correctness.md"),
-    "---\ndescription: Built-in correctness.\n---\nCheck correctness.\n",
-  );
 
   const apiBaseUrl = await startGitHubApiServer(t, (_req, res) => {
     res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
@@ -337,12 +408,8 @@ test("prepare-review CLI fails closed before staging or workspace cleanup on spo
     consumer,
     "--workspace-root",
     workspace,
-    "--builtin-checklists-dir",
-    builtinDir,
     "--staging-checklists-dir",
     stagingChecklistsDir,
-    "--checklists-index",
-    indexPath,
     "--review-prompt-output",
     promptOutput,
     "--diff-summary-output",

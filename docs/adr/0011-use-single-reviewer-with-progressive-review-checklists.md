@@ -1,5 +1,13 @@
 # Use a single reviewer with progressive review checklists
 
+Core review methodology ownership, repository-local built-in checklists,
+`disabled-checklists`, same-ID checklist overrides, and two-dot `base..head`
+diff-summary generation were superseded by
+[ADR 0013](0013-adopt-knowledge-base-pull-request-review-skill.md). Single
+**reviewer** execution, progressive on-demand **review checklists**, optional
+read-only helper subagents, and the `preToolUse` guardrail boundary remain
+unchanged; the original decision is recorded below.
+
 This supersedes
 [ADR 0010](0010-use-main-and-specialist-reviewers.md).
 

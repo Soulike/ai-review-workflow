@@ -17,10 +17,10 @@ error behavior, or schemas:
   [`.github/workflows/ai-review.yml`](../.github/workflows/ai-review.yml)
 - Input validation (`reasoning-effort`, `review-prompt-path`) and containment:
   [`scripts/lib/review-settings.ts`](../scripts/lib/review-settings.ts)
-- Built-in review checklist IDs and applicability boundaries:
-  [`checklists/`](../checklists/)
-- Checklist loading, `checklists-path` / `disabled-checklists` validation:
+- Additive consumer `checklists-path` validation and staging:
   [`scripts/lib/checklists.ts`](../scripts/lib/checklists.ts)
+- Unconditional hook configuration and workspace agent cleanup:
+  [`scripts/lib/agent-guardrails.ts`](../scripts/lib/agent-guardrails.ts)
 - Pre-agent comment-memory origin verification and slot cleanup:
   [`scripts/lib/comment-memory.ts`](../scripts/lib/comment-memory.ts)
 - Search secret routing and gate checks:
@@ -106,28 +106,35 @@ jobs:
 ## Configure inputs, criteria, and checklists
 
 Pass optional `with` inputs defined in [`.github/workflows/ai-review.yml`](../.github/workflows/ai-review.yml)
-(such as `model`, `review-prompt-path`, `checklists-path`,
-`disabled-checklists`, and `network_allowed`, using literals or `vars.*`):
+(such as `model`, `review-prompt-path`, `checklists-path`, and
+`network_allowed`, using literals or `vars.*`):
 
-- **`base`-only evaluation rule:** Consumer instructions, `review-prompt-path`,
-  and `checklists-path` are always read from the PR event's `base` commit, never
-  the proposed `head`. Land updates on your default branch before relying on
-  them. Both paths must be relative and resolve inside the repo after symlinks.
+- **`base`-only governance with three-dot PR diffs:** Consumer instructions,
+  `review-prompt-path`, and `checklists-path` are always read from the PR
+  event's `base` commit, never the proposed `head` or an older `merge-base`, so
+  landed rules on your default branch govern stale pull requests immediately.
+  Both paths must be relative and resolve inside the repo after symlinks. Full
+  review code diffs compare `merge-base(base, head)..head` (matching GitHub's
+  PR Files Changed view) so post-fork commits on the target branch are not
+  reported as phantom deletions.
 - **`review-prompt-path`:** `.md`/`.markdown` repository-wide baseline criteria
   only. Do not prescribe output formatting or ask the **reviewer** to run
   candidate tests, edit code, or merge; it cannot override execution, safety, or
   gate rules.
-- **Output, incremental memory, and verdict contract:** Completed reviews
-  publish inline comments and one consolidated `COMMENT` review in the PR
-  description's main language (English fallback) in one coherent voice with a
-  compact footer listing applied **review checklists**, and maintain one
-  collapsed `Comment Memory` (`ai-review-state`) bot comment on the PR. Review
-  prose does not replace human approval; the **review gate** reads a separate
-  structured **review verdict** (`approved`, or `needs-change` when any open
-  `high` or `medium` finding exists—new or carried over from earlier rounds
-  until verified fixed or legitimately reclassified on current `head`).
+- **Output, incremental memory, and verdict contract:** Core review methodology
+  and built-in **review checklists** come from the live `knowledge-base`
+  `workflow-review-pull-request` Skill. Completed reviews publish inline
+  comments and one consolidated `COMMENT` review in the PR description's main
+  language (English fallback) in one coherent voice with a compact `<sub>`
+  footer listing applied built-in and `consumer:<id>` **review checklists**,
+  and maintain one collapsed `Comment Memory` (`ai-review-state`) bot comment
+  on the PR. Review prose does not replace human approval; the **review gate**
+  reads a separate structured **review verdict** (`approved`, or `needs-change`
+  when any open `high` or `medium` finding exists—new or carried over from
+  earlier rounds until verified fixed or legitimately reclassified on current
+  `head`).
   - **Automatic Full vs. Incremental reviews:** A run performs a **Full**
-    `base..head` review if and only if no valid prior `ai-review-state`
+    `merge-base..head` review if and only if no valid prior `ai-review-state`
     baseline exists, the event `base` SHA changed, or branch history was
     rewritten (`reviewed_head_sha` is not an ancestor of `head` or is
     unavailable in Git). All other runs—including follow-up pushes and
@@ -139,16 +146,18 @@ Pass optional `with` inputs defined in [`.github/workflows/ai-review.yml`](../.g
     publication failure persists memory before PR review submission fails, the
     next run detects the missing published review and recovers via a full
     review.
-- **`checklists-path` and `disabled-checklists`:** Active **review checklists**
-  resolve as built-ins ([`checklists/`](../checklists/)) → `checklists-path`
-  additions and same-ID overrides → `disabled-checklists` removals (at least one
-  checklist must remain enabled; disabling `correctness-and-design` risks
-  zero-match fallback to general review). Every `*.md` file under
-  `checklists-path` is validated fail-closed with a lowercase kebab-case stem
-  as its identifier (`.github/agents` and `.claude/agents` are not loaded).
-  Each checklist allows only required `description` (applicability and exclusion
-  boundary used for on-demand semantic selection) and optional matching `name`;
-  unknown keys fail setup.
+- **`checklists-path` (additive custom checklists):** Built-in **review
+  checklists** are encapsulated inside `knowledge-base`'s
+  `workflow-review-pull-request` Skill and cannot be overridden or disabled by
+  identifier. Configure `checklists-path` only when you want additive
+  repository-specific **review checklists** loaded on demand alongside those
+  built-ins. Every `*.md` file under `checklists-path` is validated fail-closed
+  with a lowercase kebab-case stem staged under a distinct `consumer:<id>`
+  identifier (even if the filename matches an internal built-in checklist name;
+  `.github/agents` and `.claude/agents` are not loaded). Each checklist allows
+  only required `description` (applicability and exclusion boundary used for
+  on-demand semantic selection) and optional matching `name`; unknown keys fail
+  setup.
 
   ```markdown
   ---

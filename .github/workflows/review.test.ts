@@ -95,6 +95,77 @@ test("entry workflows differ only in expected backend-specific configuration", a
   assert.equal(deepseek.body, tavily.body);
 });
 
+test("outer, entry, and compiled workflows expose additive checklists-path without disabled-checklists", async () => {
+  const outer = parseDocument(
+    await readFile(new URL(".github/workflows/ai-review.yml", root), "utf8"),
+  );
+  const outerInputs = outer.getIn(["on", "workflow_call", "inputs"]);
+  assert.ok(isMap(outerInputs));
+  assert.ok(outerInputs.has("checklists-path"));
+  assert.ok(!outerInputs.has("disabled-checklists"));
+
+  for (const engineJob of ["engine_deepseek_web", "engine_tavily"] as const) {
+    const forwarded = outer.getIn(["jobs", engineJob, "with"]);
+    assert.ok(isMap(forwarded));
+    assert.equal(
+      forwarded.get("checklists-path"),
+      "${{ inputs.checklists-path }}",
+    );
+    assert.ok(!forwarded.has("disabled-checklists"));
+  }
+
+  for (const entryPath of [
+    ".github/workflows/review-deepseek-web-mcp.md",
+    ".github/workflows/review-tavily-mcp.md",
+  ] as const) {
+    const entry = parseEntryWorkflow(
+      await readFile(new URL(entryPath, root), "utf8"),
+    );
+    const entryInputs = entry.frontmatter.getIn([
+      "on",
+      "workflow_call",
+      "inputs",
+    ]);
+    assert.ok(isMap(entryInputs), `${entryPath}: expected inputs map`);
+    assert.ok(
+      entryInputs.has("checklists-path"),
+      `${entryPath}: checklists-path`,
+    );
+    assert.ok(
+      !entryInputs.has("disabled-checklists"),
+      `${entryPath}: disabled-checklists must be removed`,
+    );
+  }
+
+  for (const workflowFile of compiledWorkflows) {
+    const compiled = parseDocument(
+      await readFile(new URL(workflowFile, root), "utf8"),
+    );
+    const compiledInputs = compiled.getIn(["on", "workflow_call", "inputs"]);
+    assert.ok(isMap(compiledInputs), `${workflowFile}: expected inputs map`);
+    assert.ok(compiledInputs.has("checklists-path"), workflowFile);
+    assert.ok(!compiledInputs.has("disabled-checklists"), workflowFile);
+
+    const agentSteps = compiled.getIn(["jobs", "agent", "steps"]);
+    assert.ok(isSeq(agentSteps), workflowFile);
+    const prepareStep = agentSteps.items.find(
+      (item) =>
+        isMap(item) && item.get("name") === "Prepare trusted review evidence",
+    );
+    assert.ok(isMap(prepareStep), `${workflowFile}: expected prepare step`);
+    const prepareEnv = prepareStep.get("env");
+    assert.ok(isMap(prepareEnv), workflowFile);
+    assert.equal(
+      prepareEnv.get("AI_REVIEW_CHECKLISTS_PATH"),
+      "${{ inputs.checklists-path }}",
+    );
+    assert.ok(!prepareEnv.has("AI_REVIEW_DISABLED_CHECKLISTS"), workflowFile);
+    const prepareRun = prepareStep.get("run");
+    assert.ok(typeof prepareRun === "string", workflowFile);
+    assert.doesNotMatch(prepareRun, /--builtin-checklists-dir/u, workflowFile);
+  }
+});
+
 test("outer workflow wires select_search_mcp and ai_review_gate scripts with expected inputs", async (t) => {
   const wrapper = parseDocument(
     await readFile(new URL(".github/workflows/ai-review.yml", root), "utf8"),
