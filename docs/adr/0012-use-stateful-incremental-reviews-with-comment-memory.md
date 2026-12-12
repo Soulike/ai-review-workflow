@@ -1,5 +1,14 @@
 # Use stateful incremental reviews with comment memory
 
+> **Partially updated by
+> [ADR 0013](0013-adopt-knowledge-base-pull-request-review-skill.md):** Full
+> review code diffs now compare three-dot `merge-base(base, head)..head` rather
+> than two-dot `base..head`, and incremental verification methodology is
+> delegated to `knowledge-base`'s `workflow-review-pull-request` Skill. Event
+> `base` SHA changes still trigger a full-review reset, and the
+> `ai-review-state` CI storage adapter and thin pre-agent bot-origin
+> verification below remain active.
+
 This partially supersedes the cross-run independence rule in
 [ADR 0008](0008-use-stateless-structured-review-results.md) while retaining
 structured verdict artifacts and run-local failed-job recovery.

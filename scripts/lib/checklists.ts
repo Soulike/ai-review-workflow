@@ -149,73 +149,6 @@ export function parseChecklist(
   };
 }
 
-async function loadChecklistsFromResolvedDirectory(
-  resolvedDir: string,
-  resolvedRoot: string,
-  sourceLabel: string,
-): Promise<readonly ParsedChecklist[]> {
-  const invalidDirectory = `${sourceLabel} must name a readable directory within the trusted root containing at least one valid *.md checklist file.`;
-  let entries: string[];
-  try {
-    if (!(await stat(resolvedDir)).isDirectory()) {
-      throw new Error(invalidDirectory);
-    }
-    entries = (await readdir(resolvedDir)).sort((a, b) => a.localeCompare(b));
-  } catch (cause) {
-    throw new Error(invalidDirectory, { cause });
-  }
-
-  const markdownEntries = entries.filter((entry) =>
-    entry.endsWith(CHECKLIST_FILE_SUFFIX),
-  );
-  if (markdownEntries.length === 0) {
-    throw new Error(
-      `${sourceLabel} must contain at least one *.md review checklist.`,
-    );
-  }
-
-  const checklists: ParsedChecklist[] = [];
-  const seenIds = new Set<string>();
-
-  for (const entryName of markdownEntries) {
-    const candidatePath = path.join(resolvedDir, entryName);
-    let content: string;
-    try {
-      const resolvedEntry = await realpath(candidatePath);
-      if (!isWithin(resolvedRoot, resolvedEntry)) {
-        throw new Error(invalidDirectory);
-      }
-      const handle = await open(resolvedEntry, "r");
-      try {
-        const entryStats = await handle.stat();
-        if (!entryStats.isFile()) {
-          throw new Error(invalidDirectory);
-        }
-        content = await handle.readFile({ encoding: "utf8" });
-      } finally {
-        await handle.close();
-      }
-    } catch (cause) {
-      throw new Error(
-        `${sourceLabel} entry "${entryName}" must be a readable file within the trusted root.`,
-        { cause },
-      );
-    }
-
-    const parsed = parseChecklist(entryName, content);
-    if (seenIds.has(parsed.id)) {
-      throw formatChecklistError(
-        entryName,
-        `duplicate checklist identifier "${parsed.id}" in ${sourceLabel}.`,
-      );
-    }
-    seenIds.add(parsed.id);
-    checklists.push(parsed);
-  }
-
-  return checklists.sort((a, b) => a.id.localeCompare(b.id));
-}
-
 export async function loadConsumerChecklists(
   repositoryRoot: string,
   checklistsPath: string,
@@ -231,11 +164,70 @@ export async function loadConsumerChecklists(
   } catch (cause) {
     throw new Error(invalidPath, { cause });
   }
-  return loadChecklistsFromResolvedDirectory(
-    resolved.resolvedPath,
-    resolved.root,
-    "checklists-path",
+
+  const invalidDirectory =
+    "checklists-path must name a readable directory within the trusted root containing at least one valid *.md checklist file.";
+  let entries: string[];
+  try {
+    if (!(await stat(resolved.resolvedPath)).isDirectory()) {
+      throw new Error(invalidDirectory);
+    }
+    entries = (await readdir(resolved.resolvedPath)).sort((a, b) =>
+      a.localeCompare(b),
+    );
+  } catch (cause) {
+    throw new Error(invalidDirectory, { cause });
+  }
+
+  const markdownEntries = entries.filter((entry) =>
+    entry.endsWith(CHECKLIST_FILE_SUFFIX),
   );
+  if (markdownEntries.length === 0) {
+    throw new Error(
+      "checklists-path must contain at least one *.md review checklist.",
+    );
+  }
+
+  const checklists: ParsedChecklist[] = [];
+  const seenIds = new Set<string>();
+
+  for (const entryName of markdownEntries) {
+    const candidatePath = path.join(resolved.resolvedPath, entryName);
+    let content: string;
+    try {
+      const resolvedEntry = await realpath(candidatePath);
+      if (!isWithin(resolved.root, resolvedEntry)) {
+        throw new Error(invalidDirectory);
+      }
+      const handle = await open(resolvedEntry, "r");
+      try {
+        const entryStats = await handle.stat();
+        if (!entryStats.isFile()) {
+          throw new Error(invalidDirectory);
+        }
+        content = await handle.readFile({ encoding: "utf8" });
+      } finally {
+        await handle.close();
+      }
+    } catch (cause) {
+      throw new Error(
+        `checklists-path entry "${entryName}" must be a readable file within the trusted root.`,
+        { cause },
+      );
+    }
+
+    const parsed = parseChecklist(entryName, content);
+    if (seenIds.has(parsed.id)) {
+      throw formatChecklistError(
+        entryName,
+        `duplicate checklist identifier "${parsed.id}" in checklists-path.`,
+      );
+    }
+    seenIds.add(parsed.id);
+    checklists.push(parsed);
+  }
+
+  return checklists.sort((a, b) => a.id.localeCompare(b.id));
 }
 
 function formatMarkdownCodeSpan(value: string): string {

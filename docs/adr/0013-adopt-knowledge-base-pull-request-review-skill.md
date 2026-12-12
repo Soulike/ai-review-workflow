@@ -1,10 +1,15 @@
 # Adopt knowledge-base pull-request review Skill as the core review methodology
 
 This partially supersedes
-[ADR 0011](0011-use-single-reviewer-with-progressive-review-checklists.md)
-while retaining the single **reviewer** model, progressive on-demand **review
-checklists**, optional read-only helper subagents, and the `preToolUse`
-guardrail boundary.
+[ADR 0011](0011-use-single-reviewer-with-progressive-review-checklists.md) and
+partially updates
+[ADR 0012](0012-use-stateful-incremental-reviews-with-comment-memory.md)
+(changing full-review code diffs from two-dot `base..head` to three-dot
+`merge-base(base, head)..head` and delegating incremental verification
+methodology) while retaining the single **reviewer** model, progressive
+on-demand **review checklists**, optional read-only helper subagents, the
+`preToolUse` guardrail boundary, and ADR 0012's `ai-review-state` storage and
+`base`-change reset rules.
 
 Delegate the core review methodology—bias-resistant two-pass inspection,
 separate evaluation of **change rationale** and implementation correctness,

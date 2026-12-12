@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
-  prepareAgentGuardrails,
-  validateWorkspaceCleanupTargets,
+  applyAgentGuardrails,
+  planAgentGuardrails,
   type AgentGuardrailsOptions,
   type PreparedAgentGuardrails,
 } from "./agent-guardrails.ts";
@@ -174,13 +174,11 @@ export async function prepareReview(
     target.expectedHeadSha,
   );
 
-  // Validate workspace containment before mutating checklist staging or hooks.
-  if (options?.guardrails?.workspaceRoot !== undefined) {
-    await validateWorkspaceCleanupTargets(
-      options.guardrails.workspaceRoot,
-      repositoryRoot,
-    );
-  }
+  // Validate workspace containment once before mutating checklist staging or hooks.
+  const guardrailsPlan =
+    options?.guardrails !== undefined
+      ? await planAgentGuardrails(repositoryRoot, options.guardrails)
+      : null;
 
   const consumerChecklists =
     options?.consumerChecklists !== undefined
@@ -190,9 +188,7 @@ export async function prepareReview(
         )
       : null;
   const guardrails =
-    options?.guardrails !== undefined
-      ? await prepareAgentGuardrails(repositoryRoot, options.guardrails)
-      : null;
+    guardrailsPlan !== null ? await applyAgentGuardrails(guardrailsPlan) : null;
 
   return {
     ...settings,

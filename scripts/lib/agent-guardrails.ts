@@ -27,7 +27,13 @@ function isEnoent(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
-export async function validateWorkspaceCleanupTargets(
+export type AgentGuardrailsPlan = {
+  readonly hookConfigPath: string;
+  readonly hookConfigJson: string;
+  readonly cleanupTargets: readonly string[];
+};
+
+async function validateWorkspaceCleanupTargets(
   workspaceRoot: string,
   repositoryRoot: string,
 ): Promise<readonly string[]> {
@@ -89,10 +95,10 @@ export async function validateWorkspaceCleanupTargets(
   return targets;
 }
 
-export async function prepareAgentGuardrails(
+export async function planAgentGuardrails(
   repositoryRoot: string,
   options: AgentGuardrailsOptions,
-): Promise<PreparedAgentGuardrails> {
+): Promise<AgentGuardrailsPlan> {
   const cleanupTargets =
     options.workspaceRoot !== undefined
       ? await validateWorkspaceCleanupTargets(
@@ -116,19 +122,33 @@ export async function prepareAgentGuardrails(
       ],
     },
   };
-  await mkdir(path.dirname(options.hookConfigPath), { recursive: true });
-  await writeFile(
-    options.hookConfigPath,
-    `${JSON.stringify(hookConfig, null, 2)}\n`,
-    "utf8",
-  );
+  return {
+    hookConfigPath: options.hookConfigPath,
+    hookConfigJson: `${JSON.stringify(hookConfig, null, 2)}\n`,
+    cleanupTargets,
+  };
+}
 
-  for (const target of cleanupTargets) {
+export async function applyAgentGuardrails(
+  plan: AgentGuardrailsPlan,
+): Promise<PreparedAgentGuardrails> {
+  await mkdir(path.dirname(plan.hookConfigPath), { recursive: true });
+  await writeFile(plan.hookConfigPath, plan.hookConfigJson, "utf8");
+
+  for (const target of plan.cleanupTargets) {
     await rm(target, { recursive: true, force: true });
   }
 
   return {
-    hookConfigPath: options.hookConfigPath,
-    cleanedAgentDirs: cleanupTargets,
+    hookConfigPath: plan.hookConfigPath,
+    cleanedAgentDirs: plan.cleanupTargets,
   };
+}
+
+export async function prepareAgentGuardrails(
+  repositoryRoot: string,
+  options: AgentGuardrailsOptions,
+): Promise<PreparedAgentGuardrails> {
+  const plan = await planAgentGuardrails(repositoryRoot, options);
+  return applyAgentGuardrails(plan);
 }
