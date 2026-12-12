@@ -25,19 +25,24 @@ designing, or implementing a change.
 
 ## Review checklists and subagent guardrails
 
-- **Locations and validation:** Built-in **review checklists** live in
-  [`checklists/`](checklists/). Checklist loading, staging, index generation,
-  workspace agent cleanup, and hook configuration live in
-  [`scripts/lib/checklists.ts`](scripts/lib/checklists.ts); pre-agent
-  comment-memory bot-origin verification and unrelated `*.md` slot cleanup live
-  in [`scripts/lib/comment-memory.ts`](scripts/lib/comment-memory.ts) (both
-  invoked from [`scripts/prepare-review.ts`](scripts/prepare-review.ts), which
-  also pre-generates the read-only diff summary). The `preToolUse` guardrail
-  hook lives in [`scripts/lib/subagent-guard.ts`](scripts/lib/subagent-guard.ts)
-  and [`scripts/subagent-guard-hook.ts`](scripts/subagent-guard-hook.ts).
-  Validate checklist, comment-memory, staging, and hook changes with `pnpm test`
-  (including
-  [`scripts/lib/builtin-checklists.test.ts`](scripts/lib/builtin-checklists.test.ts),
+- **Locations and validation:** Core review methodology and built-in **review
+  checklists** are owned by `Soulike/knowledge-base`'s
+  `workflow-review-pull-request` Skill ([ADR 0013](docs/adr/0013-adopt-knowledge-base-pull-request-review-skill.md)).
+  Additive consumer checklist loading, staging, and prompt-index rendering live
+  in [`scripts/lib/checklists.ts`](scripts/lib/checklists.ts); unconditional
+  workspace agent cleanup and hook configuration live in
+  [`scripts/lib/agent-guardrails.ts`](scripts/lib/agent-guardrails.ts);
+  pre-agent comment-memory bot-origin verification and unrelated `*.md` slot
+  cleanup live in [`scripts/lib/comment-memory.ts`](scripts/lib/comment-memory.ts)
+  (all invoked from [`scripts/prepare-review.ts`](scripts/prepare-review.ts),
+  which also pre-generates the read-only three-dot `merge-base..head` diff
+  summary and assembles `/tmp/gh-aw/repository-review-prompt.md`). The
+  `preToolUse` guardrail hook lives in
+  [`scripts/lib/subagent-guard.ts`](scripts/lib/subagent-guard.ts) and
+  [`scripts/subagent-guard-hook.ts`](scripts/subagent-guard-hook.ts). Validate
+  checklist, guardrail, comment-memory, staging, and hook changes with
+  `pnpm test` (including
+  [`scripts/lib/agent-guardrails.test.ts`](scripts/lib/agent-guardrails.test.ts),
   [`scripts/lib/checklists.test.ts`](scripts/lib/checklists.test.ts),
   [`scripts/lib/prepare-review.test.ts`](scripts/lib/prepare-review.test.ts),
   [`scripts/prepare-review-cli.test.ts`](scripts/prepare-review-cli.test.ts),
@@ -55,8 +60,9 @@ designing, or implementing a change.
 - **ADR 0007 enforcement boundary:** Preserve the documented boundary in
   [ADR 0007](docs/adr/0007-retain-the-existing-agent-isolation-model.md),
   [ADR 0011](docs/adr/0011-use-single-reviewer-with-progressive-review-checklists.md),
+  [ADR 0012](docs/adr/0012-use-stateful-incremental-reviews-with-comment-memory.md),
   and
-  [ADR 0012](docs/adr/0012-use-stateful-incremental-reviews-with-comment-memory.md).
+  [ADR 0013](docs/adr/0013-adopt-knowledge-base-pull-request-review-skill.md).
   The `preToolUse` hook enforces MCP tool boundaries (blocking `safeoutputs`
   calls for direct and nested subagents), while non-invocation of shell-mounted
   MCP wrappers, non-execution of candidate code, and subagent non-access to

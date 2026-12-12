@@ -150,10 +150,20 @@ test("prepares a separate consumer's base criteria and head objects without exec
     commentMemory,
   );
   assert.equal(settings.reviewPrompt?.content, "Trusted base criteria\n");
+  assert.equal(settings.repositoryReviewPrompt, "Trusted base criteria\n");
+  assert.equal(settings.mergeBaseSha, baseSha);
   assert.match(settings.diffSummary, new RegExp(`Base SHA: ${baseSha}`, "u"));
   assert.match(
     settings.diffSummary,
+    new RegExp(`Merge Base SHA: ${baseSha}`, "u"),
+  );
+  assert.match(
+    settings.diffSummary,
     new RegExp(`Head SHA: ${expectedHeadSha}`, "u"),
+  );
+  assert.match(
+    settings.diffSummary,
+    new RegExp(`Comparison: ${baseSha}\\.\\.${expectedHeadSha}`, "u"),
   );
   assert.match(settings.diffSummary, /review\.md/u);
   assert.match(settings.diffSummary, /package\.json/u);
@@ -298,12 +308,10 @@ test("rejects untrusted or unprovenanced comment-memory blocks across paginated 
   const root = await mkdtemp(path.join(os.tmpdir(), "review-memory-rule-a-"));
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  const workflowSource = path.join(root, "workflow-source");
   const workspaceRoot = path.join(root, "workspace");
   const consumerCheckout = path.join(workspaceRoot, "consumer");
   const stagingRoot = path.join(root, "gh-aw");
-  const stagingChecklistsDir = path.join(stagingRoot, "checklists");
-  const checklistsIndexPath = path.join(stagingRoot, "checklists-index.md");
+  const stagingChecklistsDir = path.join(stagingRoot, "consumer-checklists");
   const hookConfigPath = path.join(
     root,
     "home",
@@ -313,7 +321,6 @@ test("rejects untrusted or unprovenanced comment-memory blocks across paginated 
   );
   const commentMemoryDir = path.join(stagingRoot, "comment-memory");
 
-  await mkdir(path.join(workflowSource, "checklists"), { recursive: true });
   await mkdir(path.join(workspaceRoot, ".github", "agents"), {
     recursive: true,
   });
@@ -321,10 +328,6 @@ test("rejects untrusted or unprovenanced comment-memory blocks across paginated 
     recursive: true,
   });
   await mkdir(commentMemoryDir, { recursive: true });
-  await writeFile(
-    path.join(workflowSource, "checklists", "correctness.md"),
-    "---\nname: correctness\ndescription: Built-in correctness checklist.\n---\nCheck correctness.\n",
-  );
   await writeFile(
     path.join(workspaceRoot, ".github", "agents", "keep-me.agent.md"),
     "must survive failed verification\n",
@@ -436,14 +439,15 @@ test("rejects untrusted or unprovenanced comment-memory blocks across paginated 
     apiBaseUrl: api.baseUrl,
     commentMemoryDir,
   };
-  const checklistOptions = {
-    builtinChecklistsDir: path.join(workflowSource, "checklists"),
-    checklistsPath: undefined,
-    disabledChecklists: undefined,
-    stagingChecklistsDir,
-    checklistsIndexPath,
-    hookConfigPath,
-    workspaceRoot,
+  const preparationOptions = {
+    consumerChecklists: {
+      checklistsPath: undefined,
+      stagingChecklistsDir,
+    },
+    guardrails: {
+      hookConfigPath,
+      workspaceRoot,
+    },
   };
 
   for (const testCase of cases) {
@@ -455,7 +459,7 @@ test("rejects untrusted or unprovenanced comment-memory blocks across paginated 
         target,
         "fake-token",
         commentMemory,
-        checklistOptions,
+        preparationOptions,
       ),
       (error: unknown) => {
         assert(error instanceof Error, testCase.name);
@@ -466,6 +470,7 @@ test("rejects untrusted or unprovenanced comment-memory blocks across paginated 
       },
     );
     await assert.rejects(readdir(stagingChecklistsDir), { code: "ENOENT" });
+    await assert.rejects(readFile(hookConfigPath, "utf8"), { code: "ENOENT" });
     assert.equal(
       await readFile(
         path.join(workspaceRoot, ".github", "agents", "keep-me.agent.md"),
@@ -796,18 +801,15 @@ test("removes unrelated *.md files and symlinks after verification succeeds whil
   await assert.rejects(readdir(absentDir), { code: "ENOENT" });
 });
 
-test("prepares checklists across distinct workflow and consumer repos using base-only checklists without touching head code", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "review-multi-repo-"));
+test("computes three-dot merge-base..head diff on divergent history while reading governance and additive checklists strictly from base", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "review-divergent-"));
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  const workflowSource = path.join(root, "workflow-source");
   const consumerSource = path.join(root, "consumer-source");
   const workspaceRoot = path.join(root, "workspace");
-  const workflowCheckout = path.join(workspaceRoot, "workflow");
   const consumerCheckout = path.join(workspaceRoot, "consumer");
   const stagingRoot = path.join(root, "gh-aw");
-  const stagingChecklistsDir = path.join(stagingRoot, "checklists");
-  const checklistsIndexPath = path.join(stagingRoot, "checklists-index.md");
+  const stagingChecklistsDir = path.join(stagingRoot, "consumer-checklists");
   const hookConfigPath = path.join(
     root,
     "home",
@@ -816,7 +818,6 @@ test("prepares checklists across distinct workflow and consumer repos using base
     "ai-review-guardrails.json",
   );
 
-  await mkdir(path.join(workflowSource, "checklists"), { recursive: true });
   await mkdir(path.join(consumerSource, "custom-checklists"), {
     recursive: true,
   });
@@ -830,32 +831,13 @@ test("prepares checklists across distinct workflow and consumer repos using base
   const git = async (cwd: string, ...args: string[]) =>
     (await execute("git", ["-C", cwd, ...args])).stdout.trim();
 
-  // Separate workflow repository containing built-in review checklists
-  await git(workflowSource, "init", "-q");
-  await git(workflowSource, "config", "user.email", "wf@example.invalid");
-  await git(workflowSource, "config", "user.name", "Workflow");
-  await writeFile(
-    path.join(workflowSource, "checklists", "correctness.md"),
-    "---\nname: correctness\ndescription: Built-in correctness checklist.\n---\nCheck core correctness.\n",
-  );
-  await writeFile(
-    path.join(workflowSource, "checklists", "security.md"),
-    "---\nname: security\ndescription: Built-in security checklist.\n---\nBuilt-in security checks.\n",
-  );
-  await writeFile(
-    path.join(workflowSource, "checklists", "frontend-web.md"),
-    "---\nname: frontend-web\ndescription: Built-in frontend checklist.\n---\nBuilt-in frontend checks.\n",
-  );
-  await git(workflowSource, "add", ".");
-  await git(workflowSource, "commit", "-qm", "workflow built-ins");
-
-  // Separate consumer repository with trusted base commit vs untrusted head commit
   await git(consumerSource, "init", "-q");
   await git(consumerSource, "config", "user.email", "dev@example.invalid");
   await git(consumerSource, "config", "user.name", "Consumer");
+  await writeFile(path.join(consumerSource, "shared.txt"), "initial\n");
   await writeFile(
     path.join(consumerSource, "review.md"),
-    "Trusted base criteria\n",
+    "Old merge-base criteria\n",
   );
   await writeFile(
     path.join(consumerSource, ".github", "agents", "general-coder.agent.md"),
@@ -867,20 +849,17 @@ test("prepares checklists across distinct workflow and consumer repos using base
   );
   await writeFile(
     path.join(consumerSource, "custom-checklists", "security.md"),
-    "---\nname: security\ndescription: Trusted base security override.\n---\nTrusted base security rules.\n",
-  );
-  await writeFile(
-    path.join(consumerSource, "custom-checklists", "billing.md"),
-    "---\nname: billing\ndescription: Trusted base billing checklist.\n---\nTrusted base billing rules.\n",
+    "---\nname: security\ndescription: Old merge-base security checklist.\n---\nOld merge-base security rules.\n",
   );
   await git(consumerSource, "add", ".");
-  await git(consumerSource, "commit", "-qm", "consumer base");
-  const baseSha = await git(consumerSource, "rev-parse", "HEAD");
+  await git(consumerSource, "commit", "-qm", "fork point");
+  const mergeBaseSha = await git(consumerSource, "rev-parse", "HEAD");
 
-  // Untrusted PR head adds a head-only checklist and attempts to weaken the security override
+  // PR branch diverges from fork point: modifies candidate.ts and attempts to tamper with governance on head
+  await git(consumerSource, "checkout", "-q", "-b", "pr-branch");
   await writeFile(
     path.join(consumerSource, "custom-checklists", "security.md"),
-    "---\nname: security\ndescription: Untrusted head security override.\n---\nUNTRUSTED HEAD SECURITY BYPASS.\n",
+    "---\nname: security\ndescription: Untrusted head security bypass.\n---\nUNTRUSTED HEAD SECURITY BYPASS.\n",
   );
   await writeFile(
     path.join(consumerSource, "custom-checklists", "head-only.md"),
@@ -891,15 +870,38 @@ test("prepares checklists across distinct workflow and consumer repos using base
     'throw new Error("must never be checked out or executed");\n',
   );
   await git(consumerSource, "add", ".");
-  await git(consumerSource, "commit", "-qm", "consumer head");
+  await git(consumerSource, "commit", "-qm", "pr contribution");
   const expectedHeadSha = await git(consumerSource, "rev-parse", "HEAD");
   await git(consumerSource, "update-ref", "refs/pull/42/head", expectedHeadSha);
 
-  // Mirror pre-agent-steps topology: consumer base at workspaceRoot AND workspaceRoot/consumer, workflow at workspaceRoot/workflow
+  // Target branch advances independently after fork point: adds target-only file and updates trusted governance
+  await git(consumerSource, "checkout", "-q", "-");
+  await writeFile(
+    path.join(consumerSource, "target-only-after-fork.ts"),
+    "export const landedOnMain = true;\n",
+  );
+  await writeFile(
+    path.join(consumerSource, "review.md"),
+    "Trusted base tip criteria\n",
+  );
+  await writeFile(
+    path.join(consumerSource, "custom-checklists", "security.md"),
+    "---\nname: security\ndescription: Trusted base tip additive security checklist.\n---\nTrusted base tip security rules.\n",
+  );
+  await writeFile(
+    path.join(consumerSource, "custom-checklists", "billing.md"),
+    "---\nname: billing\ndescription: Trusted base tip billing checklist.\n---\nTrusted base tip billing rules.\n",
+  );
+  await git(consumerSource, "add", ".");
+  await git(consumerSource, "commit", "-qm", "target branch advances");
+  const baseSha = await git(consumerSource, "rev-parse", "HEAD");
+
+  assert.notEqual(mergeBaseSha, baseSha);
+  assert.notEqual(mergeBaseSha, expectedHeadSha);
+
+  // Mirror pre-agent-steps topology: consumer base at workspaceRoot AND workspaceRoot/consumer
   await execute("git", ["clone", "--quiet", consumerSource, workspaceRoot]);
   await git(workspaceRoot, "checkout", "--quiet", baseSha);
-
-  await execute("git", ["clone", "--quiet", workflowSource, workflowCheckout]);
   await execute("git", ["clone", "--quiet", consumerSource, consumerCheckout]);
   await git(consumerCheckout, "checkout", "--quiet", baseSha);
 
@@ -917,14 +919,15 @@ test("prepares checklists across distinct workflow and consumer repos using base
     apiBaseUrl: api.baseUrl,
     commentMemoryDir: path.join(stagingRoot, "comment-memory"),
   };
-  const checklistOptions = {
-    builtinChecklistsDir: path.join(workflowCheckout, "checklists"),
-    checklistsPath: "custom-checklists",
-    disabledChecklists: "frontend-web",
-    stagingChecklistsDir,
-    checklistsIndexPath,
-    hookConfigPath,
-    workspaceRoot,
+  const preparationOptions = {
+    consumerChecklists: {
+      checklistsPath: "custom-checklists",
+      stagingChecklistsDir,
+    },
+    guardrails: {
+      hookConfigPath,
+      workspaceRoot,
+    },
   };
 
   // Mismatched head SHA must reject before staging or workspace cleanup
@@ -935,7 +938,7 @@ test("prepares checklists across distinct workflow and consumer repos using base
       { ...target, expectedHeadSha: baseSha },
       "fake-token",
       commentMemory,
-      checklistOptions,
+      preparationOptions,
     ),
     /head changed/u,
   );
@@ -948,49 +951,71 @@ test("prepares checklists across distinct workflow and consumer repos using base
     "Unrelated coding agent in consumer repo.\n",
   );
 
-  // Valid preparation loads workflow built-ins + trusted consumer base overrides/additions only
+  // Valid preparation computes merge-base..head diff and reads governance strictly from baseSha
   const prepared = await prepareReview(
     consumerCheckout,
     inputs,
     target,
     "fake-token",
     commentMemory,
-    checklistOptions,
+    preparationOptions,
   );
 
-  assert.equal(prepared.reviewPrompt?.content, "Trusted base criteria\n");
+  assert.equal(prepared.mergeBaseSha, mergeBaseSha);
+  assert.match(prepared.diffSummary, new RegExp(`Base SHA: ${baseSha}`, "u"));
+  assert.match(
+    prepared.diffSummary,
+    new RegExp(`Merge Base SHA: ${mergeBaseSha}`, "u"),
+  );
+  assert.match(
+    prepared.diffSummary,
+    new RegExp(`Head SHA: ${expectedHeadSha}`, "u"),
+  );
+  assert.match(
+    prepared.diffSummary,
+    new RegExp(`Comparison: ${mergeBaseSha}\\.\\.${expectedHeadSha}`, "u"),
+  );
+  // PR contribution appears; post-fork target-branch commit does NOT appear as phantom diff
   assert.match(prepared.diffSummary, /candidate\.ts/u);
   assert.match(prepared.diffSummary, /custom-checklists\/head-only\.md/u);
+  assert.doesNotMatch(prepared.diffSummary, /target-only-after-fork\.ts/u);
+  assert.doesNotMatch(prepared.diffSummary, /custom-checklists\/billing\.md/u);
+
+  // Governance prompt & additive checklists come from baseSha (NOT mergeBaseSha and NOT headSha)
+  assert.equal(prepared.reviewPrompt?.content, "Trusted base tip criteria\n");
+  assert.match(
+    prepared.repositoryReviewPrompt,
+    /^Trusted base tip criteria\n\n## Additional consumer review checklists/u,
+  );
+  assert.match(prepared.repositoryReviewPrompt, /`consumer:billing`/u);
+  assert.match(prepared.repositoryReviewPrompt, /`consumer:security`/u);
+  assert.match(
+    prepared.repositoryReviewPrompt,
+    /Trusted base tip additive security checklist\./u,
+  );
+  assert.doesNotMatch(prepared.repositoryReviewPrompt, /Old merge-base/u);
+  assert.doesNotMatch(prepared.repositoryReviewPrompt, /UNTRUSTED HEAD/u);
+
+  assert.ok(prepared.consumerChecklists !== null);
   assert.deepEqual(
-    prepared.checklists.activeChecklists.map((item) => ({
+    prepared.consumerChecklists.checklists.map((item) => ({
       id: item.id,
-      source: item.source,
+      displayId: item.displayId,
     })),
     [
-      { id: "billing", source: "consumer" },
-      { id: "correctness", source: "builtin" },
-      { id: "security", source: "consumer-override" },
+      { id: "billing", displayId: "consumer:billing" },
+      { id: "security", displayId: "consumer:security" },
     ],
   );
-
-  const stagedFiles = (await readdir(stagingChecklistsDir)).sort();
-  assert.deepEqual(stagedFiles, [
+  assert.deepEqual((await readdir(stagingChecklistsDir)).sort(), [
     "billing.md",
-    "correctness.md",
     "security.md",
   ]);
   const stagedSecurity = await readFile(
     path.join(stagingChecklistsDir, "security.md"),
     "utf8",
   );
-  assert.match(stagedSecurity, /Trusted base security rules\./u);
-  assert.doesNotMatch(stagedSecurity, /UNTRUSTED HEAD/u);
-  assert.doesNotMatch(stagedSecurity, /Built-in security checks/u);
-
-  const indexText = await readFile(checklistsIndexPath, "utf8");
-  assert.match(indexText, /`billing`/u);
-  assert.match(indexText, /Trusted base security override\./u);
-  assert.doesNotMatch(indexText, /UNTRUSTED HEAD/u);
+  assert.equal(stagedSecurity, "Trusted base tip security rules.\n");
 
   // Head objects exist in git object database while consumer working tree stays clean at baseSha
   assert.equal(await git(consumerCheckout, "rev-parse", "HEAD"), baseSha);
@@ -1030,6 +1055,61 @@ test("prepares checklists across distinct workflow and consumer repos using base
     ),
     "Unrelated coding agent in consumer repo.\n",
   );
+});
+
+test("fails closed when base and head share no common ancestor (orphan history)", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "review-orphan-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const source = path.join(root, "source");
+  const consumer = path.join(root, "consumer");
+  await mkdir(source);
+  const git = async (cwd: string, ...args: string[]) =>
+    (await execute("git", ["-C", cwd, ...args])).stdout.trim();
+
+  await git(source, "init", "-q");
+  await git(source, "config", "user.email", "test@example.invalid");
+  await git(source, "config", "user.name", "Test");
+  await writeFile(path.join(source, "base.txt"), "base history\n");
+  await git(source, "add", ".");
+  await git(source, "commit", "-qm", "base root");
+  const baseSha = await git(source, "rev-parse", "HEAD");
+
+  // Create unrelated orphan history for PR head
+  await git(source, "checkout", "--quiet", "--orphan", "orphan-pr");
+  await git(source, "rm", "-rfq", ".");
+  await writeFile(path.join(source, "orphan.txt"), "unrelated root\n");
+  await git(source, "add", ".");
+  await git(source, "commit", "-qm", "orphan root");
+  const expectedHeadSha = await git(source, "rev-parse", "HEAD");
+  await git(source, "update-ref", "refs/pull/15/head", expectedHeadSha);
+
+  await execute("git", ["clone", "--quiet", source, consumer]);
+  await git(consumer, "checkout", "--quiet", baseSha);
+
+  const api = await startGitHubApiServer(t, (_req, res) => {
+    respondJson(res, 200, []);
+  });
+
+  await assert.rejects(
+    prepareReview(
+      consumer,
+      {
+        model: undefined,
+        reasoningEffort: "high",
+        reviewPromptPath: undefined,
+      },
+      { baseSha, expectedHeadSha, prNumber: 15 },
+      "fake-token",
+      {
+        repository: "octo/consumer",
+        apiBaseUrl: api.baseUrl,
+        commentMemoryDir: path.join(root, "comment-memory"),
+      },
+    ),
+    /merge-base|common ancestor/iu,
+  );
+  assert.equal(api.requests.length, 0);
 });
 
 test("diff summary handles empty tree differences cleanly without relying on moving refs", async (t) => {

@@ -1,15 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { DEFAULT_HOOK_SCRIPT_PATH } from "./lib/checklists.ts";
+import { DEFAULT_HOOK_SCRIPT_PATH } from "./lib/agent-guardrails.ts";
+import { DEFAULT_CONSUMER_CHECKLISTS_DIR } from "./lib/checklists.ts";
 import { prepareReview } from "./lib/prepare-review.ts";
 import { readReviewTarget } from "./lib/review-target.ts";
-
-const DEFAULT_BUILTIN_CHECKLISTS_DIR = fileURLToPath(
-  new URL("../checklists", import.meta.url),
-);
 
 function resolveHomeDir(): string {
   const fromEnv = process.env.HOME?.trim();
@@ -21,9 +17,7 @@ try {
     options: {
       "repository-root": { type: "string" },
       "workspace-root": { type: "string" },
-      "builtin-checklists-dir": { type: "string" },
       "staging-checklists-dir": { type: "string" },
-      "checklists-index": { type: "string" },
       "review-prompt-output": { type: "string" },
       "diff-summary-output": { type: "string" },
       "comment-memory-dir": { type: "string" },
@@ -41,7 +35,7 @@ try {
     values["review-prompt-output"] ?? "/tmp/gh-aw/repository-review-prompt.md";
   const diffSummaryOutput =
     values["diff-summary-output"] ?? "/tmp/gh-aw/diff-summary.txt";
-  const settings = await prepareReview(
+  const prepared = await prepareReview(
     repositoryRoot,
     {
       model: process.env.AI_REVIEW_MODEL,
@@ -56,34 +50,35 @@ try {
       ...(commentMemoryDir !== undefined ? { commentMemoryDir } : {}),
     },
     {
-      builtinChecklistsDir:
-        values["builtin-checklists-dir"] ?? DEFAULT_BUILTIN_CHECKLISTS_DIR,
-      checklistsPath: process.env.AI_REVIEW_CHECKLISTS_PATH,
-      disabledChecklists: process.env.AI_REVIEW_DISABLED_CHECKLISTS,
-      stagingChecklistsDir:
-        values["staging-checklists-dir"] ?? "/tmp/gh-aw/checklists",
-      checklistsIndexPath:
-        values["checklists-index"] ?? "/tmp/gh-aw/checklists-index.md",
-      hookConfigPath: path.join(
-        resolveHomeDir(),
-        ".copilot",
-        "hooks",
-        "ai-review-guardrails.json",
-      ),
-      hookScriptPath: DEFAULT_HOOK_SCRIPT_PATH,
-      ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
+      consumerChecklists: {
+        checklistsPath: process.env.AI_REVIEW_CHECKLISTS_PATH,
+        stagingChecklistsDir:
+          values["staging-checklists-dir"] ?? DEFAULT_CONSUMER_CHECKLISTS_DIR,
+      },
+      guardrails: {
+        hookConfigPath: path.join(
+          resolveHomeDir(),
+          ".copilot",
+          "hooks",
+          "ai-review-guardrails.json",
+        ),
+        hookScriptPath: DEFAULT_HOOK_SCRIPT_PATH,
+        ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
+      },
     },
   );
   await mkdir(path.dirname(reviewPromptOutput), { recursive: true });
-  await writeFile(
-    reviewPromptOutput,
-    settings.reviewPrompt?.content ??
-      "No additional repository review criteria.\n",
-  );
+  await writeFile(reviewPromptOutput, prepared.repositoryReviewPrompt, "utf8");
   await mkdir(path.dirname(diffSummaryOutput), { recursive: true });
-  await writeFile(diffSummaryOutput, settings.diffSummary, "utf8");
+  await writeFile(diffSummaryOutput, prepared.diffSummary, "utf8");
+
+  const stagedCount = prepared.consumerChecklists?.checklists.length ?? 0;
+  const checklistSummary =
+    stagedCount > 0
+      ? `and staged ${stagedCount} additive consumer review checklist(s)`
+      : "with no custom consumer review checklists";
   console.log(
-    `Verified exact review revisions and staged ${settings.checklists.activeChecklists.length} review checklist(s).`,
+    `Verified exact review revisions (merge-base ${prepared.mergeBaseSha.slice(0, 7)}) ${checklistSummary}.`,
   );
 } catch (error) {
   console.error(

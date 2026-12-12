@@ -20,8 +20,9 @@ _Avoid_: Main reviewer, coordinator
 
 **Review checklist**: A declarative domain inspection guide with a declared
 applicability boundary and verification criteria loaded on demand by the
-**reviewer** during a pull-request review. A review checklist may be built into
-the shared workflow or supplied by a **consumer repository**.
+**reviewer** during a pull-request review. Built-in checklists are encapsulated
+inside the core pull-request review Skill, while a **consumer repository** may
+supply additive custom checklists.
 _Avoid_: Specialist reviewer, specialist profile, review lens
 
 **Change rationale**: The accepted objective, scope, and evidence supporting why

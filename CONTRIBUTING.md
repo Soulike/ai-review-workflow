@@ -61,12 +61,11 @@ This repository ships a reusable workflow, not a published JavaScript library.
   review-pr.yml                    This repository's caller of the public interface
   ci.yml                           Candidate-code validation
   review.test.ts                   Executable workflow gate, consistency, and installer/launcher tests
-checklists/                        Built-in orthogonal review checklists (*.md)
 scripts/                           Commands launched by workflows or package.json
-  prepare-review.ts                Verifies base/head revisions and comment-memory origin, and stages prompt, diff summary, checklists, and hook
+  prepare-review.ts                Verifies base/head/merge-base and comment-memory origin, stages prompt, diff summary, optional consumer checklists, and hook
   subagent-guard-hook.ts           Executable Copilot CLI preToolUse guardrail hook for subagents
-  lib/                             Internal modules imported by those commands (including checklists.ts,
-                                   comment-memory.ts, subagent-guard.ts, and builtin-checklists.test.ts)
+  lib/                             Internal modules imported by those commands (including agent-guardrails.ts,
+                                   checklists.ts, comment-memory.ts, and subagent-guard.ts)
 docs/                              Consumer setup guides, repository conventions, and decisions
 package.json                       Shared local/CI command entrypoints
 pnpm-workspace.yaml                Workspace boundary isolating workflow runtime installs from consumers
@@ -181,21 +180,24 @@ When changing workflow setup, preserve these implementation constraints:
   consumer repository's workspace file cannot redirect the install; never
   installing consumer dependencies). `Prepare trusted review evidence` then
   runs [`scripts/prepare-review.ts`](scripts/prepare-review.ts),
-  [`scripts/lib/comment-memory.ts`](scripts/lib/comment-memory.ts), and
-  [`scripts/lib/checklists.ts`](scripts/lib/checklists.ts) (parsing checklist
-  frontmatter with `vfile-matter`). Preparation verifies exact `base` and `head`
-  revisions, fails closed via `@octokit/rest` if any non-trusted-bot PR comment
-  carries a `gh-aw-comment-memory` marker or if materialized
+  [`scripts/lib/comment-memory.ts`](scripts/lib/comment-memory.ts),
+  [`scripts/lib/checklists.ts`](scripts/lib/checklists.ts) (parsing additive
+  consumer checklist frontmatter with `vfile-matter`), and
+  [`scripts/lib/agent-guardrails.ts`](scripts/lib/agent-guardrails.ts).
+  Preparation verifies exact `base` and `head` revisions, resolves
+  `merge-base(base, head)` locally (failing closed if no common ancestor is
+  reachable), fails closed via `@octokit/rest` if any non-trusted-bot PR
+  comment carries a `gh-aw-comment-memory` marker or if materialized
   `ai-review-state.md` lacks a matching trusted bot comment, removes unrelated
   `*.md` memory files so single-slot (`max: 1`) sync never yields
-  `completed_with_skips`, writes a read-only `base..head` diff summary to
-  `/tmp/gh-aw/diff-summary.txt`, loads built-in checklists from
-  `workflow/checklists/`, applies optional consumer overrides and additions
-  from `checklists-path` in the exact `consumer` `base` checkout and
-  `disabled-checklists` exclusions, stages the active Markdown bodies into
-  `/tmp/gh-aw/checklists/` with a compact index at
-  `/tmp/gh-aw/checklists-index.md`, writes the Copilot CLI hook config at
-  `$HOME/.copilot/hooks/ai-review-guardrails.json`, and clears unrelated
+  `completed_with_skips`, writes a read-only three-dot `merge-base..head` diff
+  summary to `/tmp/gh-aw/diff-summary.txt`, optionally stages additive consumer
+  checklists from `checklists-path` in the exact `consumer` `base` checkout
+  into `/tmp/gh-aw/consumer-checklists/` with a compact `consumer:<id>` index
+  embedded directly in `/tmp/gh-aw/repository-review-prompt.md` (clearing stale
+  staged files when `checklists-path` is omitted), and unconditionally writes
+  the Copilot CLI hook config at
+  `$HOME/.copilot/hooks/ai-review-guardrails.json` and clears unrelated
   `.github/agents` and `.claude/agents` directories from `$GITHUB_WORKSPACE`
   without modifying the `consumer` checkout.
 - **Prompt-and-hook synchronization invariant:** Whenever subagent tool
@@ -210,8 +212,9 @@ When changing workflow setup, preserve these implementation constraints:
 - Preserve the honest isolation boundary in
   [ADR 0007](docs/adr/0007-retain-the-existing-agent-isolation-model.md),
   [ADR 0011](docs/adr/0011-use-single-reviewer-with-progressive-review-checklists.md),
+  [ADR 0012](docs/adr/0012-use-stateful-incremental-reviews-with-comment-memory.md),
   and
-  [ADR 0012](docs/adr/0012-use-stateful-incremental-reviews-with-comment-memory.md):
+  [ADR 0013](docs/adr/0013-adopt-knowledge-base-pull-request-review-skill.md):
   the `preToolUse` hook enforces MCP tool boundaries (blocking `safeoutputs`
   calls for direct and nested subagents), while non-invocation of shell-mounted
   MCP wrappers, non-execution of candidate code, and subagent non-access to
@@ -279,14 +282,14 @@ commit them with the corresponding source before rerunning `pnpm check`.
 `pnpm test` discovers colocated tests in `scripts/` (including `lib/`) and
 `.github/workflows/`. Use module tests for owned decisions and `*-cli.test.ts`
 tests for process contracts and cross-module wiring—for example,
-[`scripts/lib/builtin-checklists.test.ts`](scripts/lib/builtin-checklists.test.ts)
-validates [`checklists/`](checklists/) through the production checklist loader,
+[`scripts/lib/agent-guardrails.test.ts`](scripts/lib/agent-guardrails.test.ts),
 [`scripts/lib/checklists.test.ts`](scripts/lib/checklists.test.ts),
 [`scripts/lib/prepare-review.test.ts`](scripts/lib/prepare-review.test.ts), and
 [`scripts/prepare-review-cli.test.ts`](scripts/prepare-review-cli.test.ts)
-cover checklist parsing, containment, staging, comment-memory origin
-verification and slot cleanup, diff-summary generation, and `base`-only
-cross-repository isolation, and
+cover additive consumer checklist parsing, containment, staging, unconditional
+guardrail hook configuration and workspace cleanup, comment-memory origin
+verification and slot cleanup, three-dot `merge-base..head` diff-summary
+generation, and `base`-only governance isolation, and
 [`scripts/subagent-guard-hook-cli.test.ts`](scripts/subagent-guard-hook-cli.test.ts)
 exercises the executable `preToolUse` hook over stdin/stdout. Each test should
 detect a distinct realistic fault. Keep independent expected results and a valid

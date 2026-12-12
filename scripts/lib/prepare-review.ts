@@ -1,9 +1,15 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
-  prepareChecklists,
-  type ChecklistPreparationOptions,
-  type StagedChecklistsResult,
+  prepareAgentGuardrails,
+  validateWorkspaceCleanupTargets,
+  type AgentGuardrailsOptions,
+  type PreparedAgentGuardrails,
+} from "./agent-guardrails.ts";
+import {
+  stageConsumerChecklists,
+  type ConsumerChecklistStagingOptions,
+  type StagedConsumerChecklistsResult,
 } from "./checklists.ts";
 import {
   verifyAndCleanCommentMemory,
@@ -18,6 +24,9 @@ import type { ReviewTarget } from "./review-target.ts";
 
 const executeFile = promisify(execFile);
 const DIFF_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/u;
+const DEFAULT_REPOSITORY_REVIEW_PROMPT =
+  "No additional repository review criteria.\n";
 
 export type PrepareReviewCommentMemoryOptions = {
   readonly repository: string;
@@ -25,25 +34,72 @@ export type PrepareReviewCommentMemoryOptions = {
   readonly commentMemoryDir?: string;
 };
 
+export type PrepareReviewOptions = {
+  readonly consumerChecklists?: ConsumerChecklistStagingOptions;
+  readonly guardrails?: AgentGuardrailsOptions;
+};
+
 export type PreparedReview = ReviewSettings & {
+  readonly mergeBaseSha: string;
   readonly diffSummary: string;
+  readonly repositoryReviewPrompt: string;
   readonly commentMemory: CommentMemoryVerificationResult;
+  readonly consumerChecklists: StagedConsumerChecklistsResult | null;
+  readonly guardrails: PreparedAgentGuardrails | null;
 };
 
-export type PreparedReviewWithChecklists = PreparedReview & {
-  readonly checklists: StagedChecklistsResult;
-};
-
-function formatDiffSummary(target: ReviewTarget, rawDiffStat: string): string {
+function formatDiffSummary(
+  target: ReviewTarget,
+  mergeBaseSha: string,
+  rawDiffStat: string,
+): string {
   const trimmed = rawDiffStat.trim();
   return [
     `Base SHA: ${target.baseSha}`,
+    `Merge Base SHA: ${mergeBaseSha}`,
     `Head SHA: ${target.expectedHeadSha}`,
-    `Comparison: ${target.baseSha}..${target.expectedHeadSha}`,
+    `Comparison: ${mergeBaseSha}..${target.expectedHeadSha}`,
     "",
     trimmed.length > 0 ? trimmed : "(no file changes)",
     "",
   ].join("\n");
+}
+
+function renderRepositoryReviewPrompt(
+  reviewPromptContent: string | null,
+  consumerChecklistsIndex: string | null,
+): string {
+  const baseContent = reviewPromptContent ?? DEFAULT_REPOSITORY_REVIEW_PROMPT;
+  if (consumerChecklistsIndex === null) {
+    return baseContent;
+  }
+  const trimmedBase = baseContent.trimEnd();
+  if (trimmedBase.length === 0) {
+    return consumerChecklistsIndex;
+  }
+  return `${trimmedBase}\n\n${consumerChecklistsIndex}`;
+}
+
+async function resolveMergeBase(
+  git: (...args: string[]) => Promise<string>,
+  baseSha: string,
+  headSha: string,
+): Promise<string> {
+  let raw: string;
+  try {
+    raw = (await git("merge-base", baseSha, headSha)).trim();
+  } catch (cause) {
+    throw new Error(
+      `Failed to resolve a common ancestor (merge-base) between base ${baseSha} and head ${headSha}; cannot compute three-dot pull-request diff.`,
+      { cause },
+    );
+  }
+  if (!FULL_SHA_PATTERN.test(raw)) {
+    throw new Error(
+      `Invalid merge-base SHA "${raw}" resolved between base ${baseSha} and head ${headSha}.`,
+    );
+  }
+  return raw;
 }
 
 export async function prepareReview(
@@ -52,23 +108,8 @@ export async function prepareReview(
   target: ReviewTarget,
   token: string,
   commentMemory: PrepareReviewCommentMemoryOptions,
-): Promise<PreparedReview>;
-export async function prepareReview(
-  repositoryRoot: string,
-  inputs: ReviewSettingsInput,
-  target: ReviewTarget,
-  token: string,
-  commentMemory: PrepareReviewCommentMemoryOptions,
-  checklists: ChecklistPreparationOptions,
-): Promise<PreparedReviewWithChecklists>;
-export async function prepareReview(
-  repositoryRoot: string,
-  inputs: ReviewSettingsInput,
-  target: ReviewTarget,
-  token: string,
-  commentMemory: PrepareReviewCommentMemoryOptions,
-  checklists?: ChecklistPreparationOptions,
-): Promise<PreparedReview | PreparedReviewWithChecklists> {
+  options?: PrepareReviewOptions,
+): Promise<PreparedReview> {
   const settings = await loadReviewSettings(inputs, repositoryRoot);
   const git = async (...args: string[]) =>
     (
@@ -107,6 +148,11 @@ export async function prepareReview(
     );
   }
   await git("cat-file", "-e", `${target.expectedHeadSha}^{commit}`);
+  const mergeBaseSha = await resolveMergeBase(
+    git,
+    target.baseSha,
+    target.expectedHeadSha,
+  );
   const verifiedCommentMemory = await verifyAndCleanCommentMemory({
     repository: commentMemory.repository,
     prNumber: target.prNumber,
@@ -124,17 +170,40 @@ export async function prepareReview(
     "diff",
     "--stat=120",
     "--summary",
-    target.baseSha,
+    mergeBaseSha,
     target.expectedHeadSha,
   );
-  const prepared: PreparedReview = {
-    ...settings,
-    diffSummary: formatDiffSummary(target, rawDiffStat),
-    commentMemory: verifiedCommentMemory,
-  };
-  if (checklists === undefined) {
-    return prepared;
+
+  // Validate workspace containment before mutating checklist staging or hooks.
+  if (options?.guardrails?.workspaceRoot !== undefined) {
+    await validateWorkspaceCleanupTargets(
+      options.guardrails.workspaceRoot,
+      repositoryRoot,
+    );
   }
-  const staged = await prepareChecklists(repositoryRoot, checklists);
-  return { ...prepared, checklists: staged };
+
+  const consumerChecklists =
+    options?.consumerChecklists !== undefined
+      ? await stageConsumerChecklists(
+          repositoryRoot,
+          options.consumerChecklists,
+        )
+      : null;
+  const guardrails =
+    options?.guardrails !== undefined
+      ? await prepareAgentGuardrails(repositoryRoot, options.guardrails)
+      : null;
+
+  return {
+    ...settings,
+    mergeBaseSha,
+    diffSummary: formatDiffSummary(target, mergeBaseSha, rawDiffStat),
+    repositoryReviewPrompt: renderRepositoryReviewPrompt(
+      settings.reviewPrompt?.content ?? null,
+      consumerChecklists?.indexSection ?? null,
+    ),
+    commentMemory: verifiedCommentMemory,
+    consumerChecklists,
+    guardrails,
+  };
 }

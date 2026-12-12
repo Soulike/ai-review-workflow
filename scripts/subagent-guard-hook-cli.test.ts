@@ -1,19 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import {
-  mkdtemp,
-  mkdir,
-  readFile,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { prepareChecklists } from "./lib/checklists.ts";
+import { prepareAgentGuardrails } from "./lib/agent-guardrails.ts";
 
 const hookScript = fileURLToPath(
   new URL("./subagent-guard-hook.ts", import.meta.url),
@@ -150,7 +143,6 @@ test("generated hook config bash command executes reliably with special characte
   const root = await mkdtemp(path.join(os.tmpdir(), "subagent-guard-e2e-"));
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  const builtinDir = path.join(root, "builtin");
   const consumerRepo = path.join(root, "consumer");
   const trickyDir = path.join(root, "dir with spaces & 'quotes'");
   const linkedScriptsDir = path.join(trickyDir, "scripts");
@@ -159,21 +151,11 @@ test("generated hook config bash command executes reliably with special characte
     "subagent-guard-hook.ts",
   );
   const hookConfigPath = path.join(root, "hooks", "ai-review-guardrails.json");
-  await mkdir(builtinDir, { recursive: true });
   await mkdir(consumerRepo, { recursive: true });
   await mkdir(trickyDir, { recursive: true });
   await symlink(path.dirname(hookScript), linkedScriptsDir);
-  await writeFile(
-    path.join(builtinDir, "security.md"),
-    "---\ndescription: Security review.\n---\nCheck security.\n",
-  );
 
-  await prepareChecklists(consumerRepo, {
-    builtinChecklistsDir: builtinDir,
-    checklistsPath: undefined,
-    disabledChecklists: undefined,
-    stagingChecklistsDir: path.join(trickyDir, "checklists"),
-    checklistsIndexPath: path.join(trickyDir, "checklists-index.md"),
+  await prepareAgentGuardrails(consumerRepo, {
     hookConfigPath,
     hookScriptPath: trickyHookScript,
   });

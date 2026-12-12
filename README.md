@@ -5,16 +5,17 @@ Repository-aware AI reviews, delivered through reusable GitHub workflows.
 The shared workflow owns trusted setup, fail-closed **review memory** origin
 verification, sandboxed Copilot execution, comment publication, and a
 structured-result **review gate**. Inside the review job, a single **reviewer**
-runs a full review on the initial pass (and whenever `base` changes or history
-is rewritten) and stateful per-PR **incremental reviews** on follow-up commits
-and same-head reruns backed by `gh-aw` comment memory (`ai-review-state`). It
-evaluates the **change rationale** and implementation, selects and reads
-applicable built-in and optional consumer **review checklists** on demand,
-independently verifies candidate and carried-over findings against the change,
-and publishes a single consolidated review and **review verdict**. Consumers
-supply configuration, an optional **repository review prompt**, and optional
-custom or disabled checklists without installing or maintaining the
-implementation.
+invokes `Soulike/knowledge-base`'s `workflow-review-pull-request` Skill as the
+authoritative core review methodology, running a full `merge-base..head` review
+on the initial pass (and whenever `base` changes or history is rewritten) and
+stateful per-PR **incremental reviews** on follow-up commits and same-head
+reruns backed by `gh-aw` comment memory (`ai-review-state`). It evaluates the
+**change rationale** and implementation, selects and reads applicable built-in
+and optional additive consumer **review checklists** on demand, independently
+verifies candidate and carried-over findings against the change, and publishes
+a single consolidated review and **review verdict**. Consumers supply
+configuration, an optional **repository review prompt**, and optional additive
+custom checklists without installing or maintaining the implementation.
 
 - [Set up and configure a consumer repository, including its Actions policy, checklists, incremental reviews, and recovery](docs/consumer-setup.md)
 - [Contribute to the workflow](CONTRIBUTING.md)

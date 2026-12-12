@@ -68,11 +68,10 @@ pre-agent-steps:
       AI_REVIEW_REASONING_EFFORT: ${{ inputs.reasoning-effort }}
       AI_REVIEW_PROMPT_PATH: ${{ inputs.review-prompt-path }}
       AI_REVIEW_CHECKLISTS_PATH: ${{ inputs.checklists-path }}
-      AI_REVIEW_DISABLED_CHECKLISTS: ${{ inputs.disabled-checklists }}
       AI_REVIEW_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       AI_REVIEW_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       AI_REVIEW_PR_NUMBER: ${{ github.event.pull_request.number }}
-    run: node workflow/scripts/prepare-review.ts --repository-root consumer --workspace-root "$GITHUB_WORKSPACE" --builtin-checklists-dir workflow/checklists
+    run: node workflow/scripts/prepare-review.ts --repository-root consumer --workspace-root "$GITHUB_WORKSPACE"
   - name: Install latest review plugins
     env:
       COPILOT_GITHUB_TOKEN: ${{ github.token }}

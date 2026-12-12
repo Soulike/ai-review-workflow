@@ -9,12 +9,7 @@ on:
         required: false
         default: ""
       checklists-path:
-        description: Optional repository-relative directory of review checklists from the exact event base.
-        type: string
-        required: false
-        default: ""
-      disabled-checklists:
-        description: Optional comma-separated list of built-in review checklist identifiers to disable.
+        description: Optional repository-relative directory of additive custom review checklists from the exact event base.
         type: string
         required: false
         default: ""
@@ -83,7 +78,6 @@ jobs:
     with:
       review-prompt-path: ${{ inputs.review-prompt-path }}
       checklists-path: ${{ inputs.checklists-path }}
-      disabled-checklists: ${{ inputs.disabled-checklists }}
       model: ${{ inputs.model }}
       reasoning-effort: ${{ inputs.reasoning-effort }}
       network_allowed: ${{ inputs.network_allowed }}
@@ -109,7 +103,6 @@ jobs:
     with:
       review-prompt-path: ${{ inputs.review-prompt-path }}
       checklists-path: ${{ inputs.checklists-path }}
-      disabled-checklists: ${{ inputs.disabled-checklists }}
       model: ${{ inputs.model }}
       reasoning-effort: ${{ inputs.reasoning-effort }}
       network_allowed: ${{ inputs.network_allowed }}

@@ -15,12 +15,7 @@ on:
         type: string
         required: false
         default: ""
-        description: Optional repository-relative directory of review checklists from the exact event base.
-      disabled-checklists:
-        type: string
-        required: false
-        default: ""
-        description: Optional comma-separated list of built-in review checklist identifiers to disable.
+        description: Optional repository-relative directory of additive custom review checklists from the exact event base.
       model:
         type: string
         required: false
