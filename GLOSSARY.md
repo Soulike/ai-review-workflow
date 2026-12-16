@@ -13,9 +13,9 @@ review criteria, distinct from the shared review criteria, **review
 checklists**, and execution, safety, publication, and verdict rules.
 
 **Reviewer**: The primary reviewing agent that evaluates the **change
-rationale** and implementation, selects applicable **review checklists**,
-verifies findings against the change, and publishes the review and **review
-verdict**.
+rationale**, macro design, and implementation, selects applicable **review
+checklists**, verifies findings against the change, and publishes the review
+and **review verdict**.
 _Avoid_: Main reviewer, coordinator
 
 **Review checklist**: A declarative domain inspection guide with a declared
@@ -35,14 +35,15 @@ review that was not completed has no review verdict.
 
 **Review memory**: The **reviewer**'s per-pull-request working snapshot
 carried across review rounds, holding the incremental review baseline,
-open-blocker pointers, non-public reviewer decisions, verified invariants, and
-bounded reviewer notes without duplicating published comment prose.
+open-blocker pointers, non-public reviewer decisions, verified scope and active
+cross-round review obligations, verified invariants, and bounded reviewer notes
+without duplicating published comment prose.
 
 **Incremental review**: A follow-up pull-request review that builds on a prior
 completed review whose base revision is unchanged and whose reviewed head is an
 ancestor of the current head, focusing on the new delta, pull-request updates
-since that review, and open blocking findings rather than re-auditing the
-entire pull request.
+since that review, open blocking findings, and any active cross-round review
+obligations rather than re-auditing the entire pull request.
 
 **Review gate**: The required check that reads a completed workflow run's review result and
 reports whether it satisfies the review requirement.
