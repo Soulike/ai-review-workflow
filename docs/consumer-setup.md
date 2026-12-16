@@ -126,22 +126,22 @@ Pass optional `with` inputs defined in [`.github/workflows/ai-review.yml`](../.g
   `workflow-review-pull-request` Skill. Completed reviews publish inline
   comments and one consolidated `COMMENT` review in the PR description's main
   language (English fallback) in one coherent voice with a compact `<sub>`
-  footer listing applied built-in and `consumer:<id>` **review checklists**,
-  and maintain one collapsed `Comment Memory` (`ai-review-state`) bot comment
-  on the PR. Review prose does not replace human approval; the **review gate**
-  reads a separate structured **review verdict** (`approved`, or `needs-change`
-  when any open `high` or `medium` finding exists—new or carried over from
-  earlier rounds until verified fixed or legitimately reclassified on current
-  `head`).
+  metadata footer from `workflow-review-pull-request` (including applied
+  built-in and `consumer:<id>` **review checklists**), and maintain one
+  collapsed `Comment Memory` (`ai-review-state`) bot comment on the PR. Review
+  prose does not replace human approval; the **review gate** reads a separate
+  structured **review verdict** (`approved`, or `needs-change` when any open
+  `high` or `medium` finding exists—new or carried over from earlier rounds
+  until verified fixed or legitimately reclassified on current `head`).
   - **Automatic Full vs. Incremental reviews:** A run performs a **Full**
     `merge-base..head` review if and only if no valid prior `ai-review-state`
     baseline exists, the event `base` SHA changed, or branch history was
     rewritten (`reviewed_head_sha` is not an ancestor of `head` or is
     unavailable in Git). All other runs—including follow-up pushes and
     same-head reruns—run as **incremental reviews**, evaluating new deltas,
-    PR-level updates since the prior review, and open blockers with targeted
-    **review checklist** selection (or an incremental fast path when localized
-    fixes or discussion updates can be verified directly). Failed, cancelled,
+    PR-level updates since the prior review, open blockers, and any active
+    cross-round obligations with targeted **review checklist** selection (or an
+    incremental fast path when eligible under `workflow-review-pull-request`). Failed, cancelled,
     or incomplete runs never overwrite **review memory**, and if a partial
     publication failure persists memory before PR review submission fails, the
     next run detects the missing published review and recovers via a full

@@ -57,6 +57,16 @@ designing, or implementing a change.
   `HOOK_TOOL_MATCHER`, and
   [`scripts/subagent-guard-hook.ts`](scripts/subagent-guard-hook.ts)) in the
   same change.
+- **Thin CI adapter boundary (`review-prompt.md`):** Keep
+  [`.github/workflows/shared/review-prompt.md`](.github/workflows/shared/review-prompt.md)
+  strictly scoped to CI-owned input, safety, **review memory** storage, and
+  publication overrides under
+  [ADR 0013](docs/adr/0013-adopt-knowledge-base-pull-request-review-skill.md).
+  Do not duplicate `workflow-review-pull-request`'s pass structure, internal
+  step numbers, internal reference filenames, or closed enumerations of
+  upstream footer fields or protocol-state tokens; bind overrides by semantic
+  behavior and preserve open pass-through slots for upstream metadata footer
+  fields and non-prunable cross-round obligations.
 - **ADR 0007 enforcement boundary:** Preserve the documented boundary in
   [ADR 0007](docs/adr/0007-retain-the-existing-agent-isolation-model.md),
   [ADR 0011](docs/adr/0011-use-single-reviewer-with-progressive-review-checklists.md),
