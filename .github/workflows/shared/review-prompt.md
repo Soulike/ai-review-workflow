@@ -65,14 +65,25 @@ checkout mechanics with these pre-staged CI inputs and boundaries:
   `workflow-review-pull-request`'s encapsulated built-in checklists (never
   overriding built-ins, even if a filename matches an internal built-in name).
   When that section is absent, no custom consumer checklists are configured.
-- **Read-only tooling (no `gh` CLI or Bash API calls):** Inspect code through
-  local read-only Git commands against `${{ github.workspace }}/consumer` and
-  `/tmp/gh-aw/diff-summary.txt`. Read PR metadata, files, linked issues,
-  comments, reviews, review threads, check runs, and commit statuses
-  exclusively through read-only GitHub MCP tools (paginating through every
-  required page and comment). Use the configured web search/fetch MCP tools
-  when external primary sources are needed. **Never** run `gh` CLI, fetch
-  remotes, call GitHub APIs via Bash, or restore credentials.
+- **Read-only tooling (no `gh` CLI or Bash API calls):**
+  - **Local Git (`${{ github.workspace }}/consumer` & `/tmp/gh-aw/diff-summary.txt`):**
+    Source all repository and PR revision data locally—diffs
+    (`<merge-base>..<head>` for full-PR comparisons; `<reviewed_head_sha>..<head>`
+    for incremental deltas), changed-file lists, file contents at any revision,
+    and PR commit lists/messages
+    (`git -C "${{ github.workspace }}/consumer" --no-pager log ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}`,
+    or `<reviewed_head_sha>..${{ github.event.pull_request.head.sha }}`
+    incrementally, read only during PR-context reconciliation after initial
+    code-first inspection).
+  - **Read-only GitHub MCP:** Source GitHub platform data not stored in Git—PR
+    metadata (title, body, state), linked issues, issue comments, reviews,
+    review comments/threads, check runs, and commit statuses (paginating through
+    every required page and comment). Leave all repository and PR revision reads
+    (diffs, files, commits, file contents) to local Git, as public-repo
+    integrity filtering blocks unmerged revisions on GitHub MCP.
+  - **Web MCP & shell boundary:** Use the configured web search/fetch MCP tools
+    for external primary sources. **Never** run `gh` CLI, fetch remotes, call
+    GitHub APIs via Bash, or restore credentials.
 - **Non-execution, isolation, and helper subagent guardrails:** Never execute
   PR-provided scripts, tests, hooks, workflows, or dependency installs (CI runs
   candidate tests separately). Never modify repository files, branches, labels,
