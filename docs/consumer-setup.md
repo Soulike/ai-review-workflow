@@ -124,24 +124,26 @@ Pass optional `with` inputs defined in [`.github/workflows/ai-review.yml`](../.g
 - **Output, incremental memory, and verdict contract:** Core review methodology
   and built-in **review checklists** come from the live `knowledge-base`
   `workflow-review-pull-request` Skill. Completed reviews publish inline
-  comments and one consolidated `COMMENT` review in the PR description's main
-  language (English fallback) in one coherent voice with a compact `<sub>`
-  metadata footer from `workflow-review-pull-request` (including applied
-  built-in and `consumer:<id>` **review checklists**), and maintain one
-  collapsed `Comment Memory` (`ai-review-state`) bot comment on the PR. Review
-  prose does not replace human approval; the **review gate** reads a separate
-  structured **review verdict** (`approved`, or `needs-change` when any open
-  `high` or `medium` finding exists—new or carried over from earlier rounds
-  until verified fixed or legitimately reclassified on current `head`).
-  - **Automatic Full vs. Incremental reviews:** A run performs a **Full**
-    `merge-base..head` review if and only if no valid prior `ai-review-state`
-    baseline exists, the event `base` SHA changed, or branch history was
+  comments and one consolidated `COMMENT` review following
+  `workflow-review-pull-request`'s output contract with CI provenance
+  (`🤖 AI review`, reviewed commit link, model, and applied built-in plus
+  `consumer:<id>` **review checklists**) in the metadata footer, and maintain
+  one collapsed `Comment Memory` (`ai-review-state`) bot comment on the PR.
+  Review prose does not replace human approval; the **review gate** reads a
+  separate structured **review verdict** (`approved`, or `needs-change` when any
+  open blocking finding exists under `workflow-review-pull-request`—new or
+  carried over from earlier rounds until verified resolved, reclassified, or
+  withdrawn on current `head`).
+  - **Automatic Full vs. Incremental reviews:** A run falls back to a **Full**
+    `merge-base..head` review whenever no valid prior `ai-review-state`
+    baseline exists, the event `base` SHA changed, branch history was
     rewritten (`reviewed_head_sha` is not an ancestor of `head` or is
-    unavailable in Git). All other runs—including follow-up pushes and
-    same-head reruns—run as **incremental reviews**, evaluating new deltas,
-    PR-level updates since the prior review, open blockers, and any active
-    cross-round obligations with targeted **review checklist** selection (or an
-    incremental fast path when eligible under `workflow-review-pull-request`). Failed, cancelled,
+    unavailable in Git), or `workflow-review-pull-request` requires a
+    full-review reset. Otherwise, follow-up pushes and same-head reruns run as
+    **incremental reviews** under `workflow-review-pull-request`, evaluating new
+    deltas, PR-level updates since the prior review, open blockers, and any
+    active cross-round obligations with active-scope **review checklist**
+    selection (or an incremental fast path when eligible). Failed, cancelled,
     or incomplete runs never overwrite **review memory**, and if a partial
     publication failure persists memory before PR review submission fails, the
     next run detects the missing published review and recovers via a full
@@ -186,7 +188,8 @@ caller and any configured prompt/checklist files reach the default branch:
    public repos).
 2. Confirm `github-actions[bot]` published a `COMMENT` review for the reviewed
    head and created or updated the collapsed `Comment Memory` bot comment
-   (`high`/`medium` open findings fail the gate; `approved` passes it).
+   (`needs-change` from open blocking findings fails the gate; `approved`
+   passes it).
 3. Require `<Caller Job Name> / AI review gate` (`Review / AI review gate` in
    the example) in branch protection/rulesets while keeping human merge approval
    and candidate CI.

@@ -97,7 +97,7 @@ safe-outputs:
         contents: read
       inputs:
         verdict:
-          description: Use needs-change if any high or medium finding exists; otherwise approved.
+          description: Use needs-change if any open blocking finding exists under workflow-review-pull-request; otherwise approved.
           required: true
           type: choice
           options: [approved, needs-change]
@@ -126,7 +126,6 @@ safe-outputs:
   report-failed-jobs: false
   create-pull-request-review-comment:
     max: 100
-    side: RIGHT
     commit-id: ${{ github.event.pull_request.head.sha }}
   submit-pull-request-review:
     max: 1
