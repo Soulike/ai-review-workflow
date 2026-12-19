@@ -7,8 +7,7 @@ verification, sandboxed Copilot execution, comment publication, and a
 structured-result **review gate**. Inside the review job, a single **reviewer**
 invokes `Soulike/knowledge-base`'s `workflow-review-pull-request` Skill as the
 authoritative core review methodology, running a full `merge-base..head` review
-on the initial pass (and when `base` changes, history is rewritten, or the
-Skill falls back to full review) and stateful per-PR **incremental reviews** on
+on the initial pass (or upon reset) and stateful per-PR **incremental reviews** on
 follow-up commits and same-head reruns backed by `gh-aw` comment memory
 (`ai-review-state`). It evaluates the **change rationale**, macro design, and
 implementation, selects and reads applicable built-in and optional additive

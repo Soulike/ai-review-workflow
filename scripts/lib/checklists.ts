@@ -250,7 +250,7 @@ function renderConsumerChecklistsIndex(
   const lines = [
     "## Additional consumer review checklists",
     "",
-    "These additive consumer checklists are staged from event `base` and governed by `workflow-review-pull-request`'s checklist selection and active-scope gating (including fast paths and deferred scopes). Read a listed file on demand only when its applicability boundary matches the active review scope, apply it additively alongside built-in checklists, and record each applied ID as `consumer:<id>` in the metadata footer.",
+    "These additive consumer checklists are staged from event `base`. Read a listed file on demand when its applicability boundary matches the active review scope under `workflow-review-pull-request`, apply it additively alongside built-ins, and record each applied `consumer:<id>` in the metadata footer.",
     "",
   ];
   for (const checklist of checklists) {
