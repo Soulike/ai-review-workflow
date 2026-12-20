@@ -1353,3 +1353,71 @@ test("diff summary handles empty tree differences cleanly without relying on mov
   );
   assert.match(prepared.diffSummary, /\(no file changes\)/u);
 });
+
+test("sibling consumer and workflow checkouts preserve a consumer's tracked workflow/ prompt", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "review-workflow-path-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "source");
+  const workspace = path.join(root, "workspace");
+  const consumer = path.join(workspace, "consumer");
+  const workflowTooling = path.join(workspace, "workflow");
+  await mkdir(source, { recursive: true });
+  await mkdir(workflowTooling, { recursive: true });
+  const git = async (cwd: string, ...args: string[]) =>
+    (await execute("git", ["-C", cwd, ...args])).stdout.trim();
+
+  await git(source, "init", "-q");
+  await git(source, "config", "user.email", "test@example.invalid");
+  await git(source, "config", "user.name", "Test");
+  await mkdir(path.join(source, "workflow"), { recursive: true });
+  await writeFile(
+    path.join(source, "workflow", "review.md"),
+    "Consumer workflow prompt from base\n",
+  );
+  await git(source, "add", ".");
+  await git(source, "commit", "-qm", "base");
+  const baseSha = await git(source, "rev-parse", "HEAD");
+  await writeFile(
+    path.join(source, "workflow", "review.md"),
+    "Untrusted head change\n",
+  );
+  await git(source, "add", ".");
+  await git(source, "commit", "-qm", "head");
+  const expectedHeadSha = await git(source, "rev-parse", "HEAD");
+  await git(source, "update-ref", "refs/pull/42/head", expectedHeadSha);
+
+  await execute("git", ["clone", "--quiet", source, consumer]);
+  await git(consumer, "checkout", "--quiet", baseSha);
+  await writeFile(
+    path.join(workflowTooling, "review.md"),
+    "Central tooling decoy file\n",
+  );
+
+  const prepared = await prepareReview(
+    consumer,
+    {
+      model: undefined,
+      reasoningEffort: "high",
+      reviewPromptPath: "workflow/review.md",
+    },
+    { baseSha, expectedHeadSha, prNumber: 42 },
+    "fake-token",
+    { repository: "octo/consumer" },
+    {
+      skipCommentMemory: true,
+      guardrails: {
+        hookConfigPath: path.join(root, "hooks", "guard.json"),
+        workspaceRoot: workspace,
+      },
+    },
+  );
+  assert.equal(
+    prepared.repositoryReviewPrompt,
+    "Consumer workflow prompt from base\n",
+  );
+  assert.equal(
+    await readFile(path.join(consumer, "workflow", "review.md"), "utf8"),
+    "Consumer workflow prompt from base\n",
+  );
+  assert.equal(await git(consumer, "status", "--porcelain"), "");
+});

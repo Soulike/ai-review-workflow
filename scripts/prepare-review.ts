@@ -33,7 +33,6 @@ try {
       "comment-memory-dir": { type: "string" },
       "trusted-bot-login": { type: "string" },
       "force-full": { type: "boolean" },
-      "consumer-workspace": { type: "boolean" },
       "skip-comment-memory": { type: "boolean" },
     },
   });
@@ -87,9 +86,6 @@ try {
         ),
         hookScriptPath: DEFAULT_HOOK_SCRIPT_PATH,
         ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
-        ...(values["consumer-workspace"] === true
-          ? { consumerWorkspace: true }
-          : {}),
       },
     },
   );

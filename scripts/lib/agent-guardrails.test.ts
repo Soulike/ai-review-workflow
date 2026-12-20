@@ -174,38 +174,3 @@ test("refuses workspace cleanup and skips hook write when workspace-root resolve
   );
   await assert.rejects(readFile(hookConfigPath, "utf8"), { code: "ENOENT" });
 });
-
-test("explicit App consumer-workspace mode cleans only workspace agent slots while preserving base governance", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "agent-root-consumer-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const hookConfigPath = path.join(root, "hooks", "guard.json");
-  await mkdir(path.join(root, ".github", "agents"), { recursive: true });
-  await mkdir(path.join(root, ".claude", "agents"), { recursive: true });
-  await writeFile(
-    path.join(root, ".github", "agents", "candidate.md"),
-    "candidate",
-  );
-  await writeFile(
-    path.join(root, ".claude", "agents", "candidate.md"),
-    "candidate",
-  );
-  await writeFile(path.join(root, "AGENTS.md"), "base governance");
-  await prepareAgentGuardrails(root, {
-    hookConfigPath,
-    workspaceRoot: root,
-    consumerWorkspace: true,
-  });
-  await assert.rejects(
-    readFile(path.join(root, ".github", "agents", "candidate.md")),
-    { code: "ENOENT" },
-  );
-  await assert.rejects(
-    readFile(path.join(root, ".claude", "agents", "candidate.md")),
-    { code: "ENOENT" },
-  );
-  assert.equal(
-    await readFile(path.join(root, "AGENTS.md"), "utf8"),
-    "base governance",
-  );
-  assert.match(await readFile(hookConfigPath, "utf8"), /preToolUse/u);
-});

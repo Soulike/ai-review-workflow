@@ -36,6 +36,7 @@ pre-agent-steps:
     with:
       repository: ${{ inputs.repo }}
       ref: ${{ inputs.base_sha }}
+      path: consumer
       fetch-depth: 0
       persist-credentials: false
       token: ${{ steps.github-mcp-app-token.outputs.token }}
@@ -95,7 +96,7 @@ pre-agent-steps:
       AI_REVIEW_PR_NUMBER: ${{ inputs.pr_number }}
       AI_REVIEW_TRUSTED_BOT_LOGIN: ${{ vars.AI_REVIEW_APP_SLUG }}[bot]
       AI_REVIEW_FORCE_FULL: ${{ inputs.force-full }}
-    run: node workflow/scripts/prepare-review.ts --repository-root "$GITHUB_WORKSPACE" --workspace-root "$GITHUB_WORKSPACE" --consumer-workspace --skip-comment-memory
+    run: node workflow/scripts/prepare-review.ts --repository-root consumer --workspace-root "$GITHUB_WORKSPACE" --skip-comment-memory
   - name: Install latest review plugins
     env:
       COPILOT_GITHUB_TOKEN: ${{ github.token }}

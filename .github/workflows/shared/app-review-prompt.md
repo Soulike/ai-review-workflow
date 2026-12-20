@@ -26,7 +26,7 @@ where GitHub Actions and `safeoutputs` replace generic local or CLI mechanics.
 
 ## CI environment and safety
 
-- **Pre-staged checkout and dual baseline:** `${{ github.workspace }}`
+- **Pre-staged checkout and dual baseline:** `${{ github.workspace }}/consumer`
   is checked out read-only at dispatched `base`
   (`${{ inputs.base_sha }}`) with
   `${{ inputs.head_sha }}` already fetched into local Git
@@ -50,12 +50,12 @@ where GitHub Actions and `safeoutputs` replace generic local or CLI mechanics.
   `/tmp/gh-aw/consumer-checklists/<id>.md` (`consumer:<id>`) when
   `checklists-path` is configured.
 - **Read-only tooling (no `gh` CLI or Bash API calls):**
-  - **Local Git (`${{ github.workspace }}` & `/tmp/gh-aw/diff-summary.txt`):**
+  - **Local Git (`${{ github.workspace }}/consumer` & `/tmp/gh-aw/diff-summary.txt`):**
     Source all repository and PR revision data locally—diffs
     (`<merge-base>..<head>` for full-PR comparisons; `<reviewed_head_sha>..<head>`
     for incremental deltas), changed-file lists, file contents at any revision,
     and PR commit lists/messages
-    (`git -C "${{ github.workspace }}" --no-pager log ${{ inputs.base_sha }}..${{ inputs.head_sha }}`,
+    (`git -C "${{ github.workspace }}/consumer" --no-pager log ${{ inputs.base_sha }}..${{ inputs.head_sha }}`,
     or `<reviewed_head_sha>..${{ inputs.head_sha }}`
     incrementally).
   - **Read-only GitHub MCP:** Source GitHub platform data not stored in Git—PR

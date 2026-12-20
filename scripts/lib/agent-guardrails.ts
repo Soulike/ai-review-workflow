@@ -8,7 +8,6 @@ export type AgentGuardrailsOptions = {
   readonly hookConfigPath: string;
   readonly hookScriptPath?: string;
   readonly workspaceRoot?: string;
-  readonly consumerWorkspace?: boolean;
 };
 
 export type PreparedAgentGuardrails = {
@@ -37,14 +36,10 @@ export type AgentGuardrailsPlan = {
 async function validateWorkspaceCleanupTargets(
   workspaceRoot: string,
   repositoryRoot: string,
-  consumerWorkspace = false,
 ): Promise<readonly string[]> {
   const workspaceReal = await realpath(workspaceRoot);
   const consumerReal = await realpath(repositoryRoot);
-  if (
-    isWithin(consumerReal, workspaceReal) &&
-    (!consumerWorkspace || workspaceReal !== consumerReal)
-  ) {
+  if (isWithin(consumerReal, workspaceReal)) {
     throw new Error(
       "workspace-root must not resolve to or inside the consumer repository checkout.",
     );
@@ -78,7 +73,7 @@ async function validateWorkspaceCleanupTargets(
         );
       }
       const target = path.join(resolvedParent, "agents");
-      if (isWithin(target, consumerReal) && !consumerWorkspace) {
+      if (isWithin(target, consumerReal)) {
         throw new Error(
           `Refusing to clean "${folderName}/agents" because it contains the consumer checkout.`,
         );
@@ -89,7 +84,7 @@ async function validateWorkspaceCleanupTargets(
 
     if (parentStats.isDirectory()) {
       const target = path.join(parentPath, "agents");
-      if (isWithin(target, consumerReal) && !consumerWorkspace) {
+      if (isWithin(target, consumerReal)) {
         throw new Error(
           `Refusing to clean "${folderName}/agents" because it contains the consumer checkout.`,
         );
@@ -109,7 +104,6 @@ export async function planAgentGuardrails(
       ? await validateWorkspaceCleanupTargets(
           options.workspaceRoot,
           repositoryRoot,
-          options.consumerWorkspace,
         )
       : [];
 
