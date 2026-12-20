@@ -122,9 +122,19 @@ export async function readAnswer(
       )
     : output;
   const reader = createInterface({ input, output: readerOutput, terminal });
+  let answered = false;
+  const closed = new Promise<never>((_resolve, reject) => {
+    reader.once("close", () => {
+      if (!answered)
+        reject(new Error("Input ended before an answer was provided (EOF)."));
+    });
+  });
   try {
-    return await reader.question("");
+    const answer = await Promise.race([reader.question(""), closed]);
+    answered = true;
+    return answer;
   } finally {
+    answered = true;
     reader.close();
     if (options.secret && terminal) output.write("\n");
   }

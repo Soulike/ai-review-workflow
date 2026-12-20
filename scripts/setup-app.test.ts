@@ -364,3 +364,42 @@ test("terminal secret input is hidden while public input remains visible", async
   assert.doesNotMatch(await answer(true, "private-value"), /private-value/u);
   assert.match(await answer(false, "public-value"), /public-value/u);
 });
+
+test("unanswered input EOF rejects instead of leaving the wizard pending", async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const pending = readAnswer(
+    input,
+    output,
+    {
+      key: "VALUE",
+      prompt: "Value:",
+      secret: false,
+      current: undefined,
+      suggestion: undefined,
+    },
+    false,
+  );
+  input.end();
+  const outcome = await Promise.race([
+    pending.then(
+      () => "answered",
+      (error: unknown) => error,
+    ),
+    new Promise<string>((resolve) => setImmediate(() => resolve("pending"))),
+  ]);
+  assert.ok(outcome instanceof Error);
+  assert.match(outcome.message, /input ended|end of input|EOF/iu);
+});
+
+test("wizard CLI exits unsuccessfully when stdin ends before an answer", async (t) => {
+  const { directory } = await fixture(t);
+  const result = spawnSync(process.execPath, ["scripts/setup-app.ts"], {
+    cwd: new URL("../", import.meta.url),
+    env: { ...process.env, ENV_FILE: join(directory, "cli.env") },
+    input: "",
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /input ended|end of input|EOF/iu);
+});
