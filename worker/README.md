@@ -18,7 +18,13 @@ dependency is installed in the root package's production dependencies.
 - Dispatch targets `Soulike/ai-review-workflow`, ref `main`, workflow file
   `app-review.yml`. The App must be installed on that repository and have
   `Actions: write` permission to dispatch it; the central installation token
-  is scoped separately from the consumer token.
+  requests only `actions: write` and `repositories: [ai-review-workflow]`.
+  Consumer installation tokens instead request only `checks: write`,
+  `metadata: read`, and `pull_requests: read` for their own repository; they
+  omit `actions` and `contents`. The Worker fixes the central target in code;
+  webhook data cannot select it. GitHub's App permission is global, so an
+  App credential holder could mint other tokens; this is Worker-side
+  narrowing, not an installation-specific GitHub permission setting.
 - Wrangler's script name is `ai-review-webhook`.
 
 Configure the first four values as Cloudflare Worker secrets or variables (the
