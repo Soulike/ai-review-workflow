@@ -57,9 +57,9 @@ test("App dispatch forwards trusted identities, configuration and backend select
   }
   assert.equal(
     outer.getIn(["concurrency", "group"]),
-    "app-review-${{ inputs.repo }}-${{ inputs.pr_number }}",
+    "app-review-${{ inputs.repo }}-${{ inputs.pr_number }}-${{ inputs.check_run_id }}",
   );
-  assert.equal(outer.getIn(["concurrency", "cancel-in-progress"]), true);
+  assert.equal(outer.getIn(["concurrency", "cancel-in-progress"]), false);
   assert.deepEqual(outer.toJS().permissions, {});
   const report = outer.getIn(["jobs", "report_check_run", "needs"]);
   assert.ok(isSeq(report));
@@ -82,6 +82,11 @@ test("App dispatch forwards trusted identities, configuration and backend select
       call.get("if"),
       `needs.prepare_dispatch.outputs.state == 'ready' && needs.prepare_dispatch.outputs.search_backend == '${backend}'`,
     );
+    assert.equal(
+      call.getIn(["concurrency", "group"]),
+      "app-review-engine-${{ inputs.repo }}-${{ inputs.pr_number }}",
+    );
+    assert.equal(call.getIn(["concurrency", "cancel-in-progress"]), true);
     for (const input of [
       "repo",
       "repo_owner",
@@ -112,6 +117,32 @@ test("App dispatch forwards trusted identities, configuration and backend select
     assert.equal(call.getIn(["permissions", "issues"]), "write");
     assert.equal(call.getIn(["permissions", "pull-requests"]), "write");
   }
+});
+
+test("a stale older dispatch cannot cancel the newer dispatch before freshness admission", async () => {
+  const outer = await readWorkflow("app-review.yml");
+  const group = (value: unknown, head: string, check: string): string => {
+    assert.equal(typeof value, "string");
+    return String(value)
+      .replace("${{ inputs.repo }}", "acme/consumer")
+      .replace("${{ inputs.pr_number }}", "42")
+      .replace("${{ inputs.head_sha }}", head)
+      .replace("${{ inputs.check_run_id }}", check);
+  };
+  const dispatch = outer.getIn(["concurrency", "group"]);
+  assert.notEqual(group(dispatch, "A", "100"), group(dispatch, "B", "101"));
+  assert.equal(outer.getIn(["concurrency", "cancel-in-progress"]), false);
+  for (const job of ["engine_deepseek_web", "engine_tavily"]) {
+    const engine = outer.getIn(["jobs", job]);
+    assert.ok(isMap(engine));
+    assert.equal(
+      group(engine.getIn(["concurrency", "group"]), "A", "100"),
+      group(engine.getIn(["concurrency", "group"]), "B", "101"),
+    );
+    assert.equal(engine.getIn(["concurrency", "cancel-in-progress"]), true);
+    assert.match(String(engine.get("if")), /state == 'ready'/u);
+  }
+  assert.equal(outer.getIn(["jobs", "report_check_run", "if"]), "always()");
 });
 
 test("App engines preserve native v1.2.2 scoping, backend parity and output transport", async () => {

@@ -26,8 +26,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: app-review-${{ inputs.repo }}-${{ inputs.pr_number }}
-  cancel-in-progress: true
+  group: app-review-${{ inputs.repo }}-${{ inputs.pr_number }}-${{ inputs.check_run_id }}
+  cancel-in-progress: false
 
 jobs:
   prepare_dispatch:
@@ -101,6 +101,9 @@ jobs:
     name: Engine (DeepSeek Web MCP)
     needs: [prepare_dispatch]
     if: needs.prepare_dispatch.outputs.state == 'ready' && needs.prepare_dispatch.outputs.search_backend == 'deepseek-web'
+    concurrency:
+      group: app-review-engine-${{ inputs.repo }}-${{ inputs.pr_number }}
+      cancel-in-progress: true
     permissions:
       actions: read
       checks: read
@@ -134,6 +137,9 @@ jobs:
     name: Engine (Tavily MCP)
     needs: [prepare_dispatch]
     if: needs.prepare_dispatch.outputs.state == 'ready' && needs.prepare_dispatch.outputs.search_backend == 'tavily'
+    concurrency:
+      group: app-review-engine-${{ inputs.repo }}-${{ inputs.pr_number }}
+      cancel-in-progress: true
     permissions:
       actions: read
       checks: read

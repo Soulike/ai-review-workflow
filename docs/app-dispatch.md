@@ -14,9 +14,11 @@ rejects with `DispatchError` on validation or API failures.
 
 [`app-review.yml`](../.github/workflows/app-review.yml) accepts `repo`,
 `pr_number`, `base_sha`, `head_sha`, `check_run_id`, and `force_full`. The
-outer workflow serializes by consumer repository and PR number, cancelling
-superseded work. It mints a read-only, single-consumer token for preparation;
-only `state=ready` starts the selected compiled App engine. The engine receives
+outer workflow isolates dispatches by Check Run ID so a delayed older dispatch
+cannot cancel a newer preparation or reporter. The selected engine jobs share
+per-PR cancellation, but only `state=ready` can enter that group after live
+head freshness is verified. It mints a read-only, single-consumer token for
+preparation; only `state=ready` starts the selected compiled App engine. The engine receives
 the resolved model, effort, prompt, checklists, network additions, and forced
 full-review flag. Its separate safe-output job mints a single-consumer token
 for issues and pull-request writes. The central GitHub token is used only to
