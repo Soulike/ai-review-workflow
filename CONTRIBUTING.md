@@ -80,6 +80,63 @@ staging, hook policy evaluation, and structured results.
 Both support the review runtime and development tooling; internal modules may
 also perform I/O.
 
+### App Check Run reporter
+
+The App workflow updates an existing consumer `AI Review` Check Run with
+[`scripts/report-check-run.ts`](scripts/report-check-run.ts). It does not create
+checks or change their names. The command runs directly with Node and needs no
+dependency install. To see its public interface:
+
+```sh
+node scripts/report-check-run.ts --help
+node scripts/report-check-run.ts \
+  --repo octo/repo --check-run-id 456 \
+  --state ready --verdict approved --mode incremental --model gpt-6.1-sol \
+  --details-url https://github.com/Soulike/ai-review-workflow/actions/runs/123
+```
+
+Provide a consumer-repository-scoped installation token through `AI_REVIEW_TOKEN`
+(preferred), `AI_REVIEW_INSTALLATION_TOKEN`, or `GITHUB_TOKEN` when explicitly
+set to that installation token. `--token` is also accepted; prefer the
+environment to avoid exposing credentials in command arguments. The reporter
+uses `checks: write` and never retries automatically. `GITHUB_API_URL` can point
+to a local fake GitHub API; plain HTTP is allowed only on loopback.
+
+Flags are documented in `--help`; every value also has an environment
+equivalent. The required inputs are `--repo` (`AI_REVIEW_REPOSITORY` or
+`AI_REVIEW_REPO`), `--check-run-id` (`AI_REVIEW_CHECK_RUN_ID`), `--state`
+(`AI_REVIEW_STATE`), and `--details-url` (`AI_REVIEW_DETAILS_URL` or
+`GITHUB_RUN_URL`). Without an explicit details URL, the public Actions URL can
+be derived from `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY`, and `GITHUB_RUN_ID`.
+Use `--verdict` (`AI_REVIEW_VERDICT`) for `ready`: `approved` is `success` and
+`needs-change` is `failure`. `disabled` is `skipped`; `cancelled` is
+`cancelled`; `stale` is `skipped` unless `--stale-reason draft` identifies a
+draft, which is `cancelled`. `--stale-reason` (`AI_REVIEW_STALE_REASON`)
+accepts `draft`, `closed`, `merged`, and `head-mismatch`.
+
+For `error`, forward `--error-code` (`AI_REVIEW_ERROR_CODE`) and `--error`
+(`AI_REVIEW_ERROR`, the `prepare-dispatch` `error` output). The supported codes
+are `invalid-config`, `engine`, `threat-detection`, `comment-memory`,
+`publication`, `dispatch`, `missing-search-secret`, `github-api-error`, and
+`invalid-input`. `invalid-config` also requires `--error-field`
+(`AI_REVIEW_ERROR_FIELD`) or a safe diagnostic; forward the field when known.
+The reporter preserves safe configuration diagnostics and emits fixed
+uncertainty and recovery for stage failures instead of echoing unverified
+causes. `--mode` (`AI_REVIEW_MODE`) is `incremental` or `full`, or can be
+derived from `--force-full` (`AI_REVIEW_FORCE_FULL`). `--model`
+(`AI_REVIEW_MODEL`) is optional when unavailable. Missing context is explicitly
+marked `not available` in the Check Run summary.
+
+The exported module seam is
+[`scripts/lib/check-run-outcome.ts`](scripts/lib/check-run-outcome.ts):
+`parseCheckRunCli(args, env)` parses the CLI/environment contract,
+`checkRunOutcome(outcome, context, detailsUrl)` returns a GitHub Check Run
+update without writing, and `reportCheckRun(options)` validates the request and
+PATCHes the existing ID. The exported `CheckRunOutcome`,
+`CheckRunReporterOptions`, and `CheckRunUpdate` types are the corresponding
+interfaces. `reportCheckRun` rejects on invalid input or unsuccessful GitHub
+responses; a transport failure reports that the remote result may be uncertain.
+
 Workflow runtime scripts fall into two dependency tiers based on where they run
 in GitHub Actions:
 
