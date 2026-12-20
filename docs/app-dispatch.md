@@ -12,6 +12,34 @@ optional `apiBaseUrl`, `forceFull`, `deepseekApiKey`, and `tavilyApiKey`.
 the base-pinned config and upstream defaults without checking PR state; it
 rejects with `DispatchError` on validation or API failures.
 
+[`app-review.yml`](../.github/workflows/app-review.yml) accepts `repo`,
+`pr_number`, `base_sha`, `head_sha`, `check_run_id`, and `force_full`. The
+outer workflow serializes by consumer repository and PR number, cancelling
+superseded work. It mints a read-only, single-consumer token for preparation;
+only `state=ready` starts the selected compiled App engine. The engine receives
+the resolved model, effort, prompt, checklists, network additions, and forced
+full-review flag. Its separate safe-output job mints a single-consumer token
+for issues and pull-request writes. The central GitHub token is used only to
+locate artifacts in this Actions run; the reporter mints a separate
+consumer-scoped `checks: write` token and never uses the central token to
+write the consumer Check Run.
+
+The reporter always runs after preparation and both engine jobs. It downloads
+the latest matching verdict artifact in the current run only when the selected
+engine completed; it rejects absent or malformed verdicts and never promotes
+a failed engine's artifact to a verdict. The `AI Review` Check Run reports
+approved, needs-change, stale, disabled, or failure, linking to the public
+central Actions run. Worker cancellation remains responsible for marking
+superseded runs because GitHub Actions can skip `if: always()` jobs when the
+entire run is cancelled.
+
+The central Actions repository uses variable `AI_REVIEW_APP_CLIENT_ID` (the
+App's client ID), variable `AI_REVIEW_APP_SLUG` (the slug before `[bot]`), and
+secret `AI_REVIEW_APP_PRIVATE_KEY` (the PEM). The Worker uses the numeric App
+ID separately to sign its JWT; the Actions token action accepts the client ID.
+Install the App on the central repository for Worker dispatch and on each
+consumer repository for preparation, review publication, and Check Run reporting.
+
 ## Invocation
 
 ```sh

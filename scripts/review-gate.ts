@@ -27,11 +27,17 @@ try {
       `Required review was not published successfully (status: ${publicationStatus ?? "missing"}, applied items: ${process.env.AI_REVIEW_PUBLICATION_ITEMS_APPLIED ?? "missing"}).`,
     );
   }
-  const [file] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const allowNeedsChange = args.includes("--allow-needs-change");
+  const file = args.find((arg) => arg !== "--allow-needs-change");
   if (!file) throw new Error("The review-result artifact path is required.");
   const result = readReviewResult(JSON.parse(await readFile(file, "utf8")));
-  requireApproved(result);
-  console.log("AI review approved.");
+  if (allowNeedsChange) {
+    console.log(`AI review verdict: ${result.verdict}.`);
+  } else {
+    requireApproved(result);
+    console.log("AI review approved.");
+  }
 } catch (error) {
   console.error(
     error instanceof Error ? error.message : "AI review gate failed.",
