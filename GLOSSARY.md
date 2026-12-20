@@ -1,16 +1,24 @@
 # AI Review Workflow
 
-The reusable workflow provides repository-aware AI reviews for consumer
-repositories.
+Repository-aware AI pull-request reviews for consumer repositories.
 
 ## Language
 
-**Consumer repository**: A repository that uses the shared workflow to review
-its pull requests, including the workflow repository when it reviews itself.
+**Consumer repository**: A repository whose pull requests are reviewed by this
+system, including this repository when it reviews itself.
+_Avoid_: Downstream repository, target repository
+
+**Repository review configuration**: An optional declarative settings record on
+a **consumer repository**'s pull-request base revision that controls whether
+reviews run and overrides default review settings—such as model preferences,
+**repository review prompt** location, custom **review checklists**, and
+network egress allowances—without exposing execution or credential details.
+_Avoid_: Consumer config, workflow inputs, repo vars
 
 **Repository review prompt**: The **consumer repository**'s repository-wide
-review criteria, distinct from the shared review criteria, **review
-checklists**, and execution, safety, publication, and verdict rules.
+review criteria, distinct from the shared review criteria, **repository review
+configuration**, **review checklists**, and execution, safety, publication, and
+verdict rules.
 
 **Reviewer**: The primary reviewing agent that evaluates the **change
 rationale**, macro design, and implementation, selects applicable **review
@@ -43,7 +51,9 @@ without duplicating published comment prose.
 completed review whose base revision is unchanged and whose reviewed head is an
 ancestor of the current head, focusing on the new delta, pull-request updates
 since that review, open blocking findings, and any active cross-round review
-obligations rather than re-auditing the entire pull request.
+obligations rather than re-auditing the entire pull request, unless a full
+review is explicitly requested.
 
-**Review gate**: The required check that reads a completed workflow run's review result and
-reports whether it satisfies the review requirement.
+**Review gate**: The required status check on a pull request's reviewed commit
+that reports whether a completed review's **review verdict** satisfies the
+review requirement, distinct from a human pull-request approval.
