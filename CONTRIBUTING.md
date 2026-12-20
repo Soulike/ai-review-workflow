@@ -62,6 +62,7 @@ This repository ships a reusable workflow, not a published JavaScript library.
   ci.yml                           Candidate-code validation
   review.test.ts                   Executable workflow gate, consistency, and installer/launcher tests
 scripts/                           Commands launched by workflows or package.json
+  prepare-dispatch.ts              Checks live PR state and resolves base-only App configuration and search backend
   prepare-review.ts                Verifies base/head/merge-base and comment-memory origin, stages prompt, diff summary, optional consumer checklists, and hook
   subagent-guard-hook.ts           Executable Copilot CLI preToolUse guardrail hook for subagents
   lib/                             Internal modules imported by those commands (including agent-guardrails.ts,
@@ -87,11 +88,15 @@ in GitHub Actions:
   [`lib/checklists.ts`](scripts/lib/checklists.ts) and
   [`lib/comment-memory.ts`](scripts/lib/comment-memory.ts)) run in the `agent`
   job after `pre-agent-steps` installs production `dependencies`
-  (`@octokit/rest`, `vfile`, and `vfile-matter`) into `workflow/` via
+  (`@octokit/rest`, `vfile`, `vfile-matter`, and `yaml`) into `workflow/` via
   `pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts`.
   They may import declared production `dependencies` alongside Node built-ins
   and local `scripts/` modules. Keep `dependencies` minimal and audited; never
   import packages from `devDependencies` (which remain local/CI-only).
+- [`scripts/prepare-dispatch.ts`](scripts/prepare-dispatch.ts) and its
+  [configuration module](scripts/lib/repository-review-config.ts) use the same
+  production dependencies for the central App workflow; see the
+  [dispatch interface](docs/app-dispatch.md).
 - Scripts that run in jobs or hook contexts without that install step —
   `scripts/select-search-mcp.ts`, `scripts/resolve-inputs.ts`,
   `scripts/write-review-result.ts`, `scripts/review-gate.ts`,
