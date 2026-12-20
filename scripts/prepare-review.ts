@@ -12,6 +12,16 @@ function resolveHomeDir(): string {
   return fromEnv && fromEnv.length > 0 ? fromEnv : os.homedir();
 }
 
+function readForceFull(value: string | undefined): boolean {
+  if (value === undefined || value === "false") {
+    return false;
+  }
+  if (value === "true") {
+    return true;
+  }
+  throw new Error('AI_REVIEW_FORCE_FULL must be "true" or "false".');
+}
+
 try {
   const { values } = parseArgs({
     options: {
@@ -21,6 +31,8 @@ try {
       "review-prompt-output": { type: "string" },
       "diff-summary-output": { type: "string" },
       "comment-memory-dir": { type: "string" },
+      "trusted-bot-login": { type: "string" },
+      "force-full": { type: "boolean" },
     },
   });
   const repositoryRoot = values["repository-root"];
@@ -30,6 +42,10 @@ try {
 
   const workspaceRoot = values["workspace-root"];
   const commentMemoryDir = values["comment-memory-dir"];
+  const trustedBotLogin =
+    values["trusted-bot-login"] ?? process.env.AI_REVIEW_TRUSTED_BOT_LOGIN;
+  const forceFull =
+    values["force-full"] ?? readForceFull(process.env.AI_REVIEW_FORCE_FULL);
   const apiBaseUrl = process.env.GITHUB_API_URL;
   const reviewPromptOutput =
     values["review-prompt-output"] ?? "/tmp/gh-aw/repository-review-prompt.md";
@@ -48,8 +64,10 @@ try {
       repository: process.env.GITHUB_REPOSITORY ?? "",
       ...(apiBaseUrl !== undefined ? { apiBaseUrl } : {}),
       ...(commentMemoryDir !== undefined ? { commentMemoryDir } : {}),
+      ...(trustedBotLogin !== undefined ? { trustedBotLogin } : {}),
     },
     {
+      forceFull,
       consumerChecklists: {
         checklistsPath: process.env.AI_REVIEW_CHECKLISTS_PATH,
         stagingChecklistsDir:
@@ -80,6 +98,9 @@ try {
   console.log(
     `Verified exact review revisions (merge-base ${prepared.mergeBaseSha.slice(0, 7)}) ${checklistSummary}.`,
   );
+  if (prepared.forceFull) {
+    console.log("force-full: true");
+  }
 } catch (error) {
   console.error(
     error instanceof Error ? error.message : "Failed to prepare review.",

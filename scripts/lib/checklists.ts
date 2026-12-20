@@ -250,7 +250,7 @@ function renderConsumerChecklistsIndex(
   const lines = [
     "## Additional consumer review checklists",
     "",
-    "Read a consumer checklist file on demand only when its applicability boundary matches the pull request diff and affected responsibilities. Apply matching checklists additively alongside `workflow-review-pull-request`'s built-in review checklists and record each applied consumer checklist by its `consumer:<id>` identifier in the review metadata footer.",
+    "These additive consumer checklists are staged from event `base`. Read a listed file on demand when its applicability boundary matches the active review scope under `workflow-review-pull-request`, apply it additively alongside built-ins, and record each applied `consumer:<id>` in the metadata footer.",
     "",
   ];
   for (const checklist of checklists) {
