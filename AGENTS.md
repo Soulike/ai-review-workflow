@@ -37,10 +37,11 @@ designing, or implementing a change.
   `Actions: write` is required, but only the central token requests it.
   Consumer tokens never request Actions write or Contents write; the App never
   holds `contents: write`.
-- The [provisioning wizard](scripts/setup-app.sh) is human-only: preserve its
-  template library above `STAGES`; validate with `bash -n`, ShellCheck when
-  installed, and static tests, not interactive provisioning. `pnpm worker:check`
-  covers the isolated Worker; `pnpm check` covers the full repository.
+- The [provisioning wizard](scripts/setup-app.ts) is human-only: validate with
+  `pnpm typecheck` and its focused Node tests, not interactive provisioning.
+  It reuses `cf` account discovery when available and pinned Worker Wrangler
+  for deployments, variables, and secrets. `pnpm worker:check` covers the
+  isolated Worker; `pnpm check` covers the full repository.
 
 ## Review checklists and subagent guardrails
 

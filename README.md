@@ -20,8 +20,8 @@ review and **review verdict**. Consumers supply configuration, an optional
 installing or maintaining the implementation.
 
 - [Install the Private App on a public consumer, configure optional base-pinned settings, and require the `AI Review` gate](docs/consumer-setup.md#private-github-app)
-- [Run the interactive one-time provisioning wizard](scripts/setup-app.sh)
-  (`bash scripts/setup-app.sh`; for the human owner; see the
+- [Run the interactive one-time provisioning wizard](scripts/setup-app.ts)
+  (`pnpm setup:app`; for the human owner; see the
   [provisioning guide](docs/consumer-setup.md#operator-provisioning))
 - [Legacy reusable-workflow setup, Actions policy, checklists, incremental reviews, and recovery](docs/consumer-setup.md#legacy-reusable-workflow)
 - [App dispatch preparation and the central orchestration interface](docs/app-dispatch.md)

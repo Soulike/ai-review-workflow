@@ -14,6 +14,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "worker:check": "pnpm --ignore-workspace --dir worker --config.verify-deps-before-run=false run check",
+    "setup:app": "node scripts/setup-app.ts",
     "preflight": "node scripts/preflight.ts",
     "workflows:compile": "node scripts/compile.ts",
     "tools:setup": "bash scripts/setup-ci-tools.sh",

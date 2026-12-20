@@ -122,23 +122,31 @@ dispatch fails closed before inference.
 
 ### Operator provisioning
 
-The human owner runs the maintained [interactive wizard](../scripts/setup-app.sh):
+The human owner runs the maintained [interactive wizard](../scripts/setup-app.ts):
 
 ```sh
-bash scripts/setup-app.sh
+pnpm setup:app
 ```
 
-Run it after `main` contains the App workflows and Worker; it opens the exact
-GitHub and Cloudflare surfaces in dependency order. It captures secrets with
-hidden input, saves rerun state in ignored `.cache/ai-review-provisioning/values.env`
-with mode `0600` on creation, and writes central GitHub Actions secrets/variables
-via authenticated `gh` when confirmed. It can write Worker secrets via
-authenticated local Wrangler (`pnpm install --frozen-lockfile --ignore-scripts`,
-then `pnpm --dir worker exec wrangler login`), or guide manual dashboard entry.
-Public Worker variables are set in the dashboard and preserved by the Worker’s
-`keep_vars: true` on automated deployments. The file contains credentials:
-delete it after setup if a local copy is undesirable. No wizard or operator
-action is needed for routine Worker deployments.
+Run it from a checkout containing the Worker. Install dependencies first with
+`pnpm install --frozen-lockfile --ignore-scripts`. It opens the exact GitHub
+and Cloudflare surfaces in dependency order, captures secrets with hidden
+input, and saves rerun state in ignored
+`.cache/ai-review-provisioning/values.env` with mode `0600` on creation.
+Central GitHub Actions secrets and variables are written via authenticated
+`gh` when confirmed.
+
+If installed, `cf auth whoami --json` reuses an existing `cf` login to discover
+the account; otherwise enter its ID manually. The captured account-scoped
+Cloudflare API token is passed only through the environment to the repository’s
+pinned Wrangler, so a separate `wrangler login` is unnecessary. Wrangler
+performs the initial Worker deployment and sets public variables with
+`deploy --keep-vars --var`; it writes Worker secrets via `secret bulk` over
+stdin, never as command arguments. The dashboard remains available as a
+fallback. Automated deployments preserve public variables with `keep_vars:
+true`. The state file contains credentials: delete it after setup if a local
+copy is undesirable. Routine Worker deployments need no wizard or operator
+action.
 
 The private App's registration has global repository permissions; GitHub does
 not support per-installation permission differences:
