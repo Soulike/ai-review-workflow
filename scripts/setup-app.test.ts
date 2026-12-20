@@ -155,8 +155,8 @@ test("wizard runs ordered stages and uses cf for accounts and Wrangler for safe 
     "Verify: webhook delivery and pilot review gate",
   ]);
   assert.deepEqual(result.skipped, []);
-  assert.ok(urls.includes("https://github.com/settings/apps/new"));
-  assert.ok(urls.includes("https://github.com/Soulike/pilot"));
+  assert.ok(urls.some((url) => url === "https://github.com/settings/apps/new"));
+  assert.ok(urls.some((url) => url === "https://github.com/Soulike/pilot"));
   assert.deepEqual(
     prompts.filter(({ secret }) => secret).map(({ key }) => key),
     [
