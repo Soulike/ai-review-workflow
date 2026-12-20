@@ -36,6 +36,7 @@ const { stdout, stderr } = await promisify(execFile)(
     "-ignore",
     'unexpected key "queue" for "concurrency"',
     ".github/workflows/ci.yml",
+    ".github/workflows/deploy-worker.yml",
     ".github/workflows/ai-review.yml",
     ".github/workflows/review-pr.yml",
     ".github/workflows/review-deepseek-web-mcp.lock.yml",
