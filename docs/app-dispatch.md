@@ -39,6 +39,11 @@ secret `AI_REVIEW_APP_PRIVATE_KEY` (the PEM). The Worker uses the numeric App
 ID separately to sign its JWT; the Actions token action accepts the client ID.
 Install the App on the central repository for Worker dispatch and on each
 consumer repository for preparation, review publication, and Check Run reporting.
+GitHub App `Actions: write` is global and required for `workflow_dispatch`;
+the fixed central dispatch token is narrowed to `actions: write` on only
+`Soulike/ai-review-workflow`. Consumer tokens never request Actions write or
+Contents write; the App never holds `contents: write`. See
+[operator provisioning and exact binding names](consumer-setup.md#operator-provisioning).
 
 ## Invocation
 

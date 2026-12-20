@@ -1,0 +1,3 @@
+# The unchanged wizard template uses $e[Enter ...] as a literal bracket suffix.
+# ShellCheck 0.12 interprets that Bash expansion as an array index.
+disable=SC1087
