@@ -85,7 +85,8 @@ test("escapes diagnostic field text and falls back safely for unsafe fields", ()
     detailsUrl,
   );
   assert.match(escaped.output.summary, /Invalid field: &lt;script&gt;/u);
-  assert.doesNotMatch(escaped.output.summary, /<script>/u);
+  assert.equal(escaped.output.summary.includes("<"), false);
+  assert.equal(escaped.output.summary.includes(">"), false);
   const unsafe = checkRunOutcome(
     {
       state: "error",
