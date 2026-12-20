@@ -30,6 +30,11 @@ dependency is installed in the root package's production dependencies.
 Configure the first four values as Cloudflare Worker secrets or variables (the
 private key and webhook secret are secrets). The Worker does not read process
 environment variables; Cloudflare provides the bindings to `fetch`.
+Set `GITHUB_APP_ID` and `AI_REVIEW_APP_SLUG` as dashboard text variables.
+[`wrangler.jsonc`](wrangler.jsonc) enables `keep_vars: true` so automated
+deployments preserve these dashboard variables. Secrets are never deleted by
+deployment. The [human provisioning wizard](../scripts/setup-app.sh) captures
+the values and opens the exact surfaces.
 
 ## Validation
 

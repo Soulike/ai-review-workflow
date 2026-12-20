@@ -1,7 +1,8 @@
 # Contributing
 
-This guide covers changing and validating the shared workflow. To use it in
-another repository, follow the [consumer setup guide](docs/consumer-setup.md).
+This guide covers changing and validating the Private GitHub App, its Worker,
+and the coexisting legacy reusable workflow. To use it in another repository,
+follow the [consumer setup guide](docs/consumer-setup.md).
 
 ## Before you start
 
@@ -48,29 +49,69 @@ not a developer machine.
 
 ## Find the code to change
 
-This repository ships a reusable workflow, not a published JavaScript library.
+This repository ships GitHub Actions workflows and an isolated Worker package,
+not a published JavaScript library.
 
 ```text
 .github/workflows/
   ai-review.yml                    Public reusable interface, MCP routing, and final Engine gate
+  app-review.yml                   Central workflow_dispatch orchestration and Check Run reporting
+  app-review-deepseek-web.md       App DeepSeek source; .lock.yml is compiler-owned
+  app-review-tavily.md             App Tavily source; .lock.yml is compiler-owned
+  deploy-worker.yml                main-only automated Worker deployment after successful checks
   review-deepseek-web-mcp.md       DeepSeek Web MCP engine source
   review-deepseek-web-mcp.lock.yml Compiled DeepSeek Web MCP workflow; do not edit by hand
   review-tavily-mcp.md             Tavily MCP engine source
   review-tavily-mcp.lock.yml       Compiled Tavily MCP workflow; do not edit by hand
-  shared/                          Shared gh-aw core config and review prompt imported by both engines
+  shared/                          Legacy and App core config/review prompts; legacy files are preserved
   review-pr.yml                    This repository's caller of the public interface
   ci.yml                           Candidate-code validation
   review.test.ts                   Executable workflow gate, consistency, and installer/launcher tests
 scripts/                           Commands launched by workflows or package.json
+  setup-app.sh                     Maintained, human-only provisioning wizard
   prepare-dispatch.ts              Checks live PR state and resolves base-only App configuration and search backend
   prepare-review.ts                Verifies base/head/merge-base and comment-memory origin, stages prompt, diff summary, optional consumer checklists, and hook
   subagent-guard-hook.ts           Executable Copilot CLI preToolUse guardrail hook for subagents
   lib/                             Internal modules imported by those commands (including agent-guardrails.ts,
                                    checklists.ts, comment-memory.ts, and subagent-guard.ts)
+worker/                            Isolated Cloudflare webhook package; no root production dependencies
+config/review-defaults.json        Central App model and reasoning effort defaults
 docs/                              Consumer setup guides, repository conventions, and decisions
 package.json                       Shared local/CI command entrypoints
 pnpm-workspace.yaml                Workspace boundary isolating workflow runtime installs from consumers
 ```
+
+### Private App and Worker boundaries
+
+- The [App dispatch interface](docs/app-dispatch.md) owns base-pinned
+  **repository review configuration** validation and search selection; the
+  [upstream defaults](config/review-defaults.json) own `model` and
+  `reasoning_effort` (`gpt-6.1-sol` / `xhigh` initially). Updating them does
+  not require recompiling gh-aw. Unknown configuration keys or invalid values
+  fail closed before inference.
+- The outer App workflow invokes compiled App engines alongside the legacy
+  reusable workflow; the App and legacy shared prompts/cores have distinct
+  owners. Preserve the legacy workflow sources, locks, and shared core/prompt
+  when changing the App. The App's final `AI Review` Check Run is distinct
+  from the legacy caller job.
+- The [Worker](worker/README.md) owns signature verification, public-only
+  visibility, collaborator permission, supersession cancellation, and dispatch
+  to fixed `Soulike/ai-review-workflow`, ref `main`, file `app-review.yml`.
+  Global App `Actions: write` is required for dispatch; only the fixed central
+  token requests `actions: write`. Consumer tokens never request Actions write
+  or Contents write; the App never has `contents: write`.
+- The [provisioning wizard](scripts/setup-app.sh) is repeatable and human-only.
+  Copy the wizard Skill template unchanged through its `STAGES` marker; author
+  only stages and local helpers after it. Do not execute the interactive setup
+  in tests or CI. Validate with `bash -n scripts/setup-app.sh`,
+  `shellcheck scripts/setup-app.sh` when installed, and static contract tests.
+- Worker build/deploy dependencies belong only in `worker/`. Root
+  `pnpm worker:check` runs Worker typecheck, lint, formatting, and tests;
+  `pnpm --dir worker run build` is a Wrangler dry run. The deployment workflow
+  runs those checks before deploying on `main` (or manual dispatch on `main`);
+  it does not expose Cloudflare credentials to pull requests. `keep_vars: true`
+  in [Wrangler configuration](worker/wrangler.jsonc) preserves the two public
+  dashboard variables across automated deployments.
 
 Keep executable entrypoints at the top of `scripts/` and the modules they import
 in `scripts/lib/`. Entrypoints connect a task to command-line arguments,
@@ -190,8 +231,9 @@ observable behavior.
 
 ## Change and compile workflows
 
-Edit `shared/` or the entry workflows (`review-deepseek-web-mcp.md` and
-`review-tavily-mcp.md`), then regenerate the executable workflows:
+Edit the applicable `shared/` files or entry workflows (`review-deepseek-web-mcp.md`
+and `review-tavily-mcp.md` for legacy; `app-review-deepseek-web.md` and
+`app-review-tavily.md` for the App), then regenerate the executable workflows:
 
 ```sh
 pnpm workflows:compile
@@ -324,6 +366,7 @@ workflow artifacts:
 pnpm typecheck
 pnpm lint
 pnpm format:check
+pnpm worker:check
 pnpm test
 pnpm workflows:lint
 ```
@@ -355,7 +398,8 @@ commit them with the corresponding source before rerunning `pnpm check`.
 ### Choose useful tests
 
 `pnpm test` discovers colocated tests in `scripts/` (including `lib/`) and
-`.github/workflows/`. Use module tests for owned decisions and `*-cli.test.ts`
+`.github/workflows/`; `pnpm worker:check` discovers Worker tests in
+`worker/src/`. Use module tests for owned decisions and `*-cli.test.ts`
 tests for process contracts and cross-module wiring—for example,
 [`scripts/lib/agent-guardrails.test.ts`](scripts/lib/agent-guardrails.test.ts),
 [`scripts/lib/checklists.test.ts`](scripts/lib/checklists.test.ts),
@@ -370,6 +414,15 @@ exercises the executable `preToolUse` hook over stdin/stdout. Each test should
 detect a distinct realistic fault. Keep independent expected results and a valid
 control alongside rejection cases; identify what protection remains before
 removing or consolidating a test.
+
+The App adds tests for base-pinned config/dispatch, Check Run reporting,
+central engine wiring, and Worker HTTP behavior. Worker tests use signed
+requests and a local fake GitHub HTTP server; they do not call Cloudflare.
+The wizard's static tests check mappings and stage ordering without starting
+the interactive script. Local tests cannot prove live GitHub webhook delivery,
+App permissions, Cloudflare deployment, or Copilot inference; use the
+[public pilot verification guide](docs/consumer-setup.md#operator-provisioning)
+for that human-operated boundary.
 
 Do not duplicate workflow literals in Node assertions as a substitute for
 testing GitHub behavior. [`review.test.ts`](.github/workflows/review.test.ts) executes
@@ -395,8 +448,9 @@ a fresh PR run using the
 Record its run URL, event revisions, implementation SHA, and structured verdict
 in the issue or PR, distinguishing review content from workflow health.
 
-For failed runs, use the
-[rerun and artifact guidance](docs/consumer-setup.md#drafts-changes-and-recovery).
+For App failures use [App recovery](docs/consumer-setup.md#app-recovery-and-reruns);
+for legacy runs use the
+[legacy rerun and artifact guidance](docs/consumer-setup.md#drafts-changes-and-recovery).
 If broken `main` prevents a repair PR from passing review, an authorized
 maintainer may temporarily relax only the review's required-check rule. Keep
 PR-required changes and candidate CI, record the reason, and obtain human
