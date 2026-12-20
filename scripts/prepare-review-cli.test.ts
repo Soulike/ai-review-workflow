@@ -19,6 +19,9 @@ const execute = promisify(execFile);
 const entrypoint = fileURLToPath(
   new URL("./prepare-review.ts", import.meta.url),
 );
+const verifyCommentMemoryEntrypoint = fileURLToPath(
+  new URL("./verify-comment-memory.ts", import.meta.url),
+);
 
 async function startGitHubApiServer(
   t: test.TestContext,
@@ -357,7 +360,12 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
   await writeFile(statePath, stateBody);
   const bot = "review-app[bot]";
   let origin = { login: bot, type: "Bot" };
-  const apiBaseUrl = await startGitHubApiServer(t, (_req, res) => {
+  const apiBaseUrl = await startGitHubApiServer(t, (req, res) => {
+    if (!req.url?.startsWith("/repos/octo/cli/issues/11/comments")) {
+      res.writeHead(404, { "content-type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ message: `Unexpected path ${req.url ?? ""}` }));
+      return;
+    }
     res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
     res.end(
       JSON.stringify([
@@ -416,10 +424,28 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
     AI_REVIEW_BASE_SHA: base,
     AI_REVIEW_HEAD_SHA: head,
     AI_REVIEW_PR_NUMBER: "11",
+    AI_REVIEW_REPOSITORY: "octo/cli",
     GITHUB_TOKEN: "fake-token",
-    GITHUB_REPOSITORY: "octo/cli",
+    GITHUB_REPOSITORY: "Soulike/ai-review-workflow",
     GITHUB_API_URL: apiBaseUrl,
   };
+  await writeFile(
+    path.join(commentMemoryDir, "unrelated-slot.md"),
+    "unrelated slot\n",
+  );
+  const verified = await execute(
+    process.execPath,
+    [verifyCommentMemoryEntrypoint, "--comment-memory-dir", commentMemoryDir],
+    {
+      env: {
+        ...env,
+        AI_REVIEW_TRUSTED_BOT_LOGIN: bot,
+      },
+    },
+  );
+  assert.match(verified.stdout, /Verified 1 comment-memory origin/u);
+  assert.deepEqual(await readdir(commentMemoryDir), ["ai-review-state.md"]);
+  assert.equal(await readFile(statePath, "utf8"), stateBody);
   const { stdout } = await execute(
     process.execPath,
     [...args, "--trusted-bot-login", bot, "--force-full"],

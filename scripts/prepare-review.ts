@@ -62,7 +62,8 @@ try {
     readReviewTarget(),
     process.env.GITHUB_TOKEN ?? "",
     {
-      repository: process.env.GITHUB_REPOSITORY ?? "",
+      repository:
+        process.env.AI_REVIEW_REPOSITORY ?? process.env.GITHUB_REPOSITORY ?? "",
       ...(apiBaseUrl !== undefined ? { apiBaseUrl } : {}),
       ...(commentMemoryDir !== undefined ? { commentMemoryDir } : {}),
       ...(trustedBotLogin !== undefined ? { trustedBotLogin } : {}),
