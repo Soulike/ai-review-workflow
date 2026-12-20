@@ -56,6 +56,15 @@ imports:
   - shared/review-core.md
   - shared/review-prompt.md
 
+# Placed in entry workflows because gh-aw v1.2.2 only imports sandbox.agent.mounts
+# from shared files; gh-aw-mcpg omits CodeQL from its built-in trusted bots, so
+# both the REST login ([bot]) and GraphQL login (get_review_comments) are needed.
+sandbox:
+  mcp:
+    trusted-bots:
+      - github-advanced-security[bot]
+      - github-advanced-security
+
 mcp-servers:
   deepseek-web:
     command: npx

@@ -1,5 +1,13 @@
 # Adopt knowledge-base pull-request review Skill as the core review methodology
 
+> **Updated output-contract boundary:** The minimal CI `<sub>` footer override
+> described below (`<sub>` wrapper with the reviewed commit link and model) was
+> retired so `workflow-review-pull-request` owns the entire review metadata
+> footer layout (with additive `consumer:<id>` **review checklists** passed
+> through via the staged checklist index) while `gh-aw`'s generated footer
+> provides CI execution and model provenance. All other boundaries below
+> remain active.
+
 This partially supersedes
 [ADR 0011](0011-use-single-reviewer-with-progressive-review-checklists.md) and
 partially updates
