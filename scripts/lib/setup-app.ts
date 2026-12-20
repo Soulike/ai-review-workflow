@@ -123,14 +123,20 @@ export async function readAnswer(
     : output;
   const reader = createInterface({ input, output: readerOutput, terminal });
   let answered = false;
+  const eof = "Input ended before an answer was provided (EOF).";
   const closed = new Promise<never>((_resolve, reject) => {
     reader.once("close", () => {
-      if (!answered)
-        reject(new Error("Input ended before an answer was provided (EOF)."));
+      if (!answered) reject(new Error(eof));
     });
   });
   try {
-    const answer = await Promise.race([reader.question(""), closed]);
+    // A reused stream does not replay its end when another interface starts.
+    const answer = await Promise.race([
+      input.readableEnded
+        ? Promise.reject(new Error(eof))
+        : reader.question(""),
+      closed,
+    ]);
     answered = true;
     return answer;
   } finally {
