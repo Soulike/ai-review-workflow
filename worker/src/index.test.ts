@@ -1,0 +1,904 @@
+import assert from "node:assert/strict";
+import { createHmac, generateKeyPairSync, verify } from "node:crypto";
+import http from "node:http";
+import test from "node:test";
+import worker from "./index.ts";
+
+const secret = "test-webhook-secret";
+const keys = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  publicKeyEncoding: { type: "spki", format: "pem" },
+  privateKeyEncoding: { type: "pkcs1", format: "pem" },
+});
+const repository = {
+  id: 456,
+  name: "consumer",
+  full_name: "acme/consumer",
+  owner: { login: "acme" },
+  private: false,
+};
+const head = "a".repeat(40);
+const previous = "b".repeat(40);
+const base = "c".repeat(40);
+
+function pr(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    number: 42,
+    state: "open",
+    draft: false,
+    merged: false,
+    merged_at: null,
+    head: { sha: head },
+    base: { sha: base },
+    ...overrides,
+  };
+}
+
+function event(
+  action: string,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    action,
+    repository,
+    installation: { id: 10 },
+    sender: { login: "alice", type: "User" },
+    ...extra,
+  };
+}
+
+function signedRequest(
+  body: string,
+  signature?: string,
+  name = "pull_request",
+): Request {
+  const headers = new Headers({
+    "content-type": "application/json",
+    "x-github-event": name,
+  });
+  if (signature !== undefined) headers.set("x-hub-signature-256", signature);
+  return new Request("https://worker.example/webhook", {
+    method: "POST",
+    headers,
+    body,
+  });
+}
+
+function signature(body: string): string {
+  return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+}
+
+function webhook(name: string, payload: Record<string, unknown>): Request {
+  const body = JSON.stringify(payload);
+  return signedRequest(body, signature(body), name);
+}
+
+type Call = {
+  method: string;
+  path: string;
+  authorization: string | undefined;
+  body: unknown;
+};
+
+async function fakeGitHub(
+  t: test.TestContext,
+  options: {
+    permission?: string | null;
+    pull?: Record<string, unknown>;
+    runs?: Record<string, unknown>[];
+    dispatchStatus?: number;
+    tokenStatus?: number;
+    centralInstallationId?: number;
+    centralInstallationStatus?: number;
+    centralTokenStatus?: number;
+    checkStatus?: number;
+  } = {},
+) {
+  const calls: Call[] = [];
+  const checks = new Map<number, Record<string, unknown>>();
+  const runs = options.runs ?? [];
+  for (const run of runs) {
+    const id = run.id;
+    if (typeof id === "number") checks.set(id, run);
+  }
+  const server = http.createServer((request, response) => {
+    void (async () => {
+      let raw = "";
+      for await (const chunk of request) raw += String(chunk);
+      const body: unknown = raw ? JSON.parse(raw) : undefined;
+      const url = new URL(request.url ?? "/", "http://localhost");
+      calls.push({
+        method: request.method ?? "",
+        path: url.pathname,
+        authorization: request.headers.authorization,
+        body,
+      });
+      function send(status: number, data: unknown = {}): void {
+        response.writeHead(status, { "content-type": "application/json" });
+        response.end(JSON.stringify(data));
+      }
+      const repositories =
+        typeof body === "object" && body !== null && "repositories" in body
+          ? body.repositories
+          : undefined;
+      const centralScope =
+        Array.isArray(repositories) &&
+        repositories.includes("ai-review-workflow");
+      if (url.pathname === "/app/installations/10/access_tokens") {
+        if (options.centralInstallationId === 10 && centralScope) {
+          send(options.centralTokenStatus ?? 201, { token: "central-token" });
+        } else {
+          send(options.tokenStatus ?? 201, { token: "consumer-token" });
+        }
+      } else if (
+        url.pathname === "/repos/Soulike/ai-review-workflow/installation"
+      ) {
+        send(options.centralInstallationStatus ?? 200, {
+          id: options.centralInstallationId ?? 20,
+        });
+      } else if (url.pathname === "/app/installations/20/access_tokens") {
+        send(options.centralTokenStatus ?? 201, { token: "central-token" });
+      } else if (
+        url.pathname === "/repos/acme/consumer/collaborators/alice/permission"
+      ) {
+        send(
+          200,
+          options.permission === null
+            ? {}
+            : { permission: options.permission ?? "write" },
+        );
+      } else if (url.pathname === "/repos/acme/consumer/pulls/42") {
+        send(200, options.pull ?? pr());
+      } else if (url.pathname.startsWith("/repos/acme/consumer/commits/")) {
+        if (url.pathname.endsWith("/check-runs")) {
+          assert.equal(url.searchParams.get("check_name"), "AI Review");
+          assert.equal(url.searchParams.get("filter"), "all");
+          const sha = url.pathname.split("/")[5];
+          send(200, {
+            check_runs: runs.filter(
+              (run) => run.sha === sha || run.sha === undefined,
+            ),
+          });
+        } else if (url.pathname.endsWith("/pulls")) {
+          send(200, [pr()]);
+        } else send(404);
+      } else if (
+        url.pathname === "/repos/acme/consumer/check-runs" &&
+        request.method === "POST"
+      ) {
+        if (options.checkStatus !== undefined) return send(options.checkStatus);
+        assert(
+          typeof body === "object" && body !== null && !Array.isArray(body),
+        );
+        const id = 100 + checks.size;
+        checks.set(id, { ...body, id });
+        send(201, { id });
+      } else if (
+        url.pathname.startsWith("/repos/acme/consumer/check-runs/") &&
+        request.method === "PATCH"
+      ) {
+        const id = Number(url.pathname.split("/").at(-1));
+        const old = checks.get(id);
+        assert(old !== undefined);
+        assert(
+          typeof body === "object" && body !== null && !Array.isArray(body),
+        );
+        checks.set(id, { ...old, ...body });
+        send(200, { id });
+      } else if (
+        url.pathname ===
+        "/repos/Soulike/ai-review-workflow/actions/workflows/app-review.yml/dispatches"
+      ) {
+        send(options.dispatchStatus ?? 204);
+      } else send(404);
+    })().catch((error: unknown) => {
+      response.writeHead(500).end(String(error));
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  t.after(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      }),
+  );
+  const address = server.address();
+  assert(address !== null && typeof address === "object");
+  return {
+    calls,
+    checks,
+    env: {
+      GITHUB_APP_ID: "123",
+      GITHUB_APP_PRIVATE_KEY: keys.privateKey,
+      GITHUB_WEBHOOK_SECRET: secret,
+      AI_REVIEW_APP_SLUG: "ai-review",
+      GITHUB_API_BASE_URL: `http://127.0.0.1:${address.port}`,
+    },
+  };
+}
+
+test("rejects unsigned, malformed and tampered webhooks before contacting GitHub", async (t) => {
+  const calls: string[] = [];
+  const server = http.createServer((request, response) => {
+    calls.push(request.url ?? "");
+    response.writeHead(500).end();
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  t.after(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      }),
+  );
+  const address = server.address();
+  assert(address !== null && typeof address === "object");
+  const env = {
+    GITHUB_APP_ID: "123",
+    GITHUB_APP_PRIVATE_KEY: "unused",
+    GITHUB_WEBHOOK_SECRET: secret,
+    AI_REVIEW_APP_SLUG: "ai-review",
+    GITHUB_API_BASE_URL: `http://127.0.0.1:${address.port}`,
+  };
+  const body = '{"action":"opened","repository":{"private":false}}';
+  const tampered = `sha256=${"0".repeat(64)}`;
+  for (const request of [
+    signedRequest(body),
+    signedRequest(body, "sha256=not-hex"),
+    signedRequest(body, tampered),
+    signedRequest("{", signature("{")),
+  ]) {
+    const response = await worker.fetch(request, env);
+    assert.equal(response.status, 400);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("dispatches an authorized public PR with an App JWT and separately scoped tokens", async (t) => {
+  const { calls, checks, env } = await fakeGitHub(t);
+  const response = await worker.fetch(
+    webhook("pull_request", event("opened", { pull_request: pr() })),
+    env,
+  );
+  assert.equal(response.status, 200);
+  const jwtCall = calls.find(
+    (call) => call.path === "/app/installations/10/access_tokens",
+  );
+  assert(jwtCall);
+  const authorization = jwtCall.authorization;
+  assert(typeof authorization === "string");
+  assert(authorization.startsWith("Bearer "));
+  const jwt = authorization.slice("Bearer ".length);
+  const [header, payload, signaturePart] = jwt.split(".");
+  assert(header && payload && signaturePart);
+  assert.deepEqual(JSON.parse(Buffer.from(header, "base64url").toString()), {
+    alg: "RS256",
+    typ: "JWT",
+  });
+  const claims: unknown = JSON.parse(
+    Buffer.from(payload, "base64url").toString(),
+  );
+  assert(
+    typeof claims === "object" &&
+      claims !== null &&
+      "iat" in claims &&
+      "exp" in claims,
+  );
+  assert("iss" in claims && claims.iss === "123");
+  assert(typeof claims.iat === "number" && typeof claims.exp === "number");
+  assert(claims.exp - claims.iat <= 600);
+  assert.equal(
+    verify(
+      "RSA-SHA256",
+      Buffer.from(`${header}.${payload}`),
+      keys.publicKey,
+      Buffer.from(signaturePart, "base64url"),
+    ),
+    true,
+  );
+  assert.deepEqual(jwtCall.body, {
+    repositories: ["consumer"],
+    permissions: {
+      checks: "write",
+      metadata: "read",
+      pull_requests: "read",
+    },
+  });
+  assert.equal(
+    calls.find((call) => call.path.endsWith("/collaborators/alice/permission"))
+      ?.authorization,
+    "Bearer consumer-token",
+  );
+  assert.equal(
+    calls.find(
+      (call) => call.path === "/repos/Soulike/ai-review-workflow/installation",
+    )?.authorization,
+    `Bearer ${jwt}`,
+  );
+  assert.deepEqual(
+    calls.find((call) => call.path === "/app/installations/20/access_tokens")
+      ?.body,
+    { repositories: ["ai-review-workflow"], permissions: { actions: "write" } },
+  );
+  const check = [...checks.values()][0];
+  assert(check);
+  assert.equal(check.name, "AI Review");
+  assert.equal(check.head_sha, head);
+  assert.equal(check.status, "in_progress");
+  const dispatch = calls.find((call) => call.path.endsWith("/dispatches"));
+  assert(dispatch);
+  assert.equal(dispatch.authorization, "Bearer central-token");
+  assert.deepEqual(dispatch.body, {
+    ref: "main",
+    inputs: {
+      repo: "acme/consumer",
+      pr_number: "42",
+      base_sha: base,
+      head_sha: head,
+      check_run_id: String(check.id),
+      force_full: "false",
+    },
+  });
+});
+
+test("webhook fields cannot select the central target or grant consumer Actions write, even on a shared installation", async (t) => {
+  const { calls, env } = await fakeGitHub(t, { centralInstallationId: 10 });
+  const response = await worker.fetch(
+    webhook(
+      "pull_request",
+      event("opened", {
+        pull_request: pr(),
+        repository: { ...repository, full_name: "attacker/other" },
+        workflow: "attacker.yml",
+        ref: "attacker",
+        target_repository: "attacker/other",
+        central_installation: { id: 999 },
+      }),
+    ),
+    env,
+  );
+  assert.equal(response.status, 200);
+  const tokenCalls = calls.filter((call) =>
+    call.path.endsWith("/access_tokens"),
+  );
+  assert.deepEqual(
+    tokenCalls.map((call) => call.path),
+    [
+      "/app/installations/10/access_tokens",
+      "/app/installations/10/access_tokens",
+    ],
+  );
+  assert.deepEqual(
+    tokenCalls.map((call) => call.body),
+    [
+      {
+        repositories: ["consumer"],
+        permissions: {
+          checks: "write",
+          metadata: "read",
+          pull_requests: "read",
+        },
+      },
+      {
+        repositories: ["ai-review-workflow"],
+        permissions: { actions: "write" },
+      },
+    ],
+  );
+  assert.equal(
+    calls.some(
+      (call) => call.path === "/repos/Soulike/ai-review-workflow/installation",
+    ),
+    true,
+  );
+  const dispatch = calls.find((call) => call.path.endsWith("/dispatches"));
+  assert(dispatch);
+  assert.equal(
+    dispatch.path,
+    "/repos/Soulike/ai-review-workflow/actions/workflows/app-review.yml/dispatches",
+  );
+  assert.equal(dispatch.authorization, "Bearer central-token");
+  assert.deepEqual(dispatch.body, {
+    ref: "main",
+    inputs: {
+      repo: "acme/consumer",
+      pr_number: "42",
+      base_sha: base,
+      head_sha: head,
+      check_run_id: "100",
+      force_full: "false",
+    },
+  });
+  assert.equal(
+    calls.some(
+      (call) => call.path.includes("attacker") || call.path.includes("999"),
+    ),
+    false,
+  );
+});
+
+test("fails closed when token acquisition fails without dispatch or a consumer Actions write token", async (t) => {
+  const consumer = await fakeGitHub(t, { tokenStatus: 422 });
+  const denied = await worker.fetch(
+    webhook("pull_request", event("opened", { pull_request: pr() })),
+    consumer.env,
+  );
+  assert.equal(denied.status, 502);
+  assert.equal(consumer.checks.size, 0);
+  assert.deepEqual(
+    consumer.calls.map((call) => call.path),
+    ["/app/installations/10/access_tokens"],
+  );
+  assert.deepEqual(consumer.calls[0]?.body, {
+    repositories: ["consumer"],
+    permissions: { checks: "write", metadata: "read", pull_requests: "read" },
+  });
+  for (const options of [
+    { centralInstallationStatus: 404 },
+    { centralTokenStatus: 422 },
+  ]) {
+    const central = await fakeGitHub(t, options);
+    const failed = await worker.fetch(
+      webhook("pull_request", event("opened", { pull_request: pr() })),
+      central.env,
+    );
+    assert.equal(failed.status, 502);
+    assert.equal(central.checks.get(100)?.conclusion, "failure");
+    assert.equal(
+      central.calls.some((call) => call.path.endsWith("/dispatches")),
+      false,
+    );
+    assert.deepEqual(
+      central.calls
+        .filter((call) => call.path.endsWith("/access_tokens"))
+        .map((call) => call.body),
+      "centralInstallationStatus" in options
+        ? [
+            {
+              repositories: ["consumer"],
+              permissions: {
+                checks: "write",
+                metadata: "read",
+                pull_requests: "read",
+              },
+            },
+          ]
+        : [
+            {
+              repositories: ["consumer"],
+              permissions: {
+                checks: "write",
+                metadata: "read",
+                pull_requests: "read",
+              },
+            },
+            {
+              repositories: ["ai-review-workflow"],
+              permissions: { actions: "write" },
+            },
+          ],
+    );
+  }
+});
+
+test("rejects non-public repositories and collaborators without write access without creating checks", async (t) => {
+  for (const permission of ["read", "triage", "none", null]) {
+    const { calls, checks, env } = await fakeGitHub(t, { permission });
+    const response = await worker.fetch(
+      webhook("pull_request", event("opened", { pull_request: pr() })),
+      env,
+    );
+    assert.equal(response.status, 403);
+    assert.equal(checks.size, 0);
+    assert.equal(
+      calls.some((call) => call.path.endsWith("/dispatches")),
+      false,
+    );
+  }
+  for (const privateValue of [true, undefined, "false"]) {
+    const { calls, env } = await fakeGitHub(t);
+    const response = await worker.fetch(
+      webhook(
+        "pull_request",
+        event("opened", {
+          repository: { ...repository, private: privateValue },
+          pull_request: pr(),
+        }),
+      ),
+      env,
+    );
+    assert.equal(response.status, 403);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("admits admin and maintain roles and supports PKCS#8 and the API URL alias", async (t) => {
+  for (const permission of ["admin", "maintain"]) {
+    const fixture = await fakeGitHub(t, { permission });
+    const pkcs8 = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    }).privateKey;
+    const { GITHUB_API_BASE_URL, ...env } = fixture.env;
+    const response = await worker.fetch(
+      webhook("pull_request", event("opened", { pull_request: pr() })),
+      {
+        ...env,
+        GITHUB_APP_PRIVATE_KEY: pkcs8.replaceAll("\n", "\\n"),
+        GITHUB_API_URL: GITHUB_API_BASE_URL,
+      },
+    );
+    assert.equal(response.status, 200);
+    assert.equal(
+      fixture.calls.filter((call) => call.path.endsWith("/dispatches")).length,
+      1,
+    );
+  }
+});
+
+test("routes collaborator PR lifecycle actions and ignores other actions", async (t) => {
+  for (const action of [
+    "opened",
+    "reopened",
+    "ready_for_review",
+    "synchronize",
+  ]) {
+    const { calls, checks, env } = await fakeGitHub(t);
+    const response = await worker.fetch(
+      webhook(
+        "pull_request",
+        event(action, { pull_request: pr(), before: previous, after: head }),
+      ),
+      env,
+    );
+    assert.equal(response.status, 200);
+    assert.equal([...checks.values()][0]?.status, "in_progress");
+    assert.equal(
+      calls.filter((call) => call.path.endsWith("/dispatches")).length,
+      1,
+    );
+  }
+  const { calls, env } = await fakeGitHub(t);
+  for (const action of ["closed", "edited", "assigned"]) {
+    const response = await worker.fetch(
+      webhook("pull_request", event(action, { pull_request: pr() })),
+      env,
+    );
+    assert.equal(response.status, 200);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("cancels only the App's active check runs for prior and current commits before dispatch", async (t) => {
+  const owned = { slug: "ai-review", id: 123 };
+  const { calls, checks, env } = await fakeGitHub(t, {
+    runs: [
+      { id: 1, sha: previous, name: "AI Review", status: "queued", app: owned },
+      {
+        id: 2,
+        sha: head,
+        name: "AI Review",
+        status: "in_progress",
+        app: owned,
+      },
+      {
+        id: 3,
+        sha: previous,
+        name: "AI Review",
+        status: "completed",
+        app: owned,
+      },
+      {
+        id: 4,
+        sha: previous,
+        name: "AI Review",
+        status: "in_progress",
+        app: { slug: "another-app", id: 999 },
+      },
+      {
+        id: 5,
+        sha: previous,
+        name: "Other",
+        status: "in_progress",
+        app: owned,
+      },
+    ],
+  });
+  const response = await worker.fetch(
+    webhook(
+      "pull_request",
+      event("synchronize", {
+        pull_request: pr(),
+        before: previous,
+        after: head,
+      }),
+    ),
+    env,
+  );
+  assert.equal(response.status, 200);
+  assert.equal(checks.get(1)?.conclusion, "cancelled");
+  assert.equal(checks.get(2)?.conclusion, "cancelled");
+  assert.equal(checks.get(3)?.conclusion, undefined);
+  assert.equal(checks.get(4)?.conclusion, undefined);
+  assert.equal(checks.get(5)?.conclusion, undefined);
+  const patches = calls
+    .map((call, index) => ({ call, index }))
+    .filter(({ call }) => call.method === "PATCH");
+  const dispatchIndex = calls.findIndex((call) =>
+    call.path.endsWith("/dispatches"),
+  );
+  assert.equal(patches.length, 2);
+  assert(patches.every(({ index }) => index < dispatchIndex));
+  assert.equal(
+    calls.find(
+      (call) => call.method === "POST" && call.path.endsWith("/check-runs"),
+    )?.authorization,
+    "Bearer consumer-token",
+  );
+});
+
+test("records non-passing draft status and never dispatches for draft PRs", async (t) => {
+  for (const action of [
+    "opened",
+    "reopened",
+    "converted_to_draft",
+    "synchronize",
+  ]) {
+    const { calls, checks, env } = await fakeGitHub(t, {
+      runs: [
+        {
+          id: 1,
+          sha: head,
+          name: "AI Review",
+          status: "in_progress",
+          app: { slug: "ai-review" },
+        },
+      ],
+    });
+    const response = await worker.fetch(
+      webhook(
+        "pull_request",
+        event(action, { pull_request: pr({ draft: true }) }),
+      ),
+      env,
+    );
+    assert.equal(response.status, 200);
+    const draft = [...checks.values()].find(
+      (check) => check.status === "completed" && check.id !== 1,
+    );
+    assert(draft);
+    assert.equal(draft.conclusion, "cancelled");
+    assert.deepEqual(draft.output, {
+      title: "Draft pull request",
+      summary:
+        "AI review is skipped for draft pull requests. Mark the pull request ready for review to run it.",
+    });
+    assert.equal(
+      calls.some((call) => call.path.endsWith("/dispatches")),
+      false,
+    );
+    assert.equal(
+      checks.get(1)?.conclusion,
+      action === "converted_to_draft" || action === "synchronize"
+        ? "cancelled"
+        : undefined,
+    );
+  }
+});
+
+test("routes exact comment commands and ignores bots, closed issues and unrelated comments", async (t) => {
+  for (const [body, force] of [
+    [" /review ", "false"],
+    ["/review full\n", "true"],
+  ]) {
+    const { calls, env } = await fakeGitHub(t);
+    const response = await worker.fetch(
+      webhook(
+        "issue_comment",
+        event("created", {
+          issue: { number: 42, state: "open", pull_request: {} },
+          comment: { body, user: { login: "alice", type: "User" } },
+        }),
+      ),
+      env,
+    );
+    assert.equal(response.status, 200);
+    const dispatch = calls.find((call) => call.path.endsWith("/dispatches"));
+    assert(
+      dispatch &&
+        typeof dispatch.body === "object" &&
+        dispatch.body !== null &&
+        "inputs" in dispatch.body,
+    );
+    assert.deepEqual(dispatch.body.inputs, {
+      repo: "acme/consumer",
+      pr_number: "42",
+      base_sha: base,
+      head_sha: head,
+      check_run_id: "100",
+      force_full: force,
+    });
+  }
+  const ignored = [
+    {
+      action: "edited",
+      comment: { body: "/review", user: { login: "alice", type: "User" } },
+    },
+    {
+      action: "deleted",
+      comment: { body: "/review full", user: { login: "alice", type: "User" } },
+    },
+    {
+      action: "created",
+      comment: {
+        body: "/review",
+        user: { login: "automation[bot]", type: "Bot" },
+      },
+    },
+    {
+      action: "created",
+      comment: {
+        body: "/review extra",
+        user: { login: "alice", type: "User" },
+      },
+    },
+    {
+      action: "created",
+      comment: {
+        body: "/review full extra",
+        user: { login: "alice", type: "User" },
+      },
+    },
+    {
+      action: "created",
+      issue: { number: 42, state: "open" },
+      comment: { body: "/review" },
+    },
+    {
+      action: "created",
+      issue: { number: 42, state: "closed", pull_request: {} },
+      comment: { body: "/review" },
+    },
+  ];
+  for (const scenario of ignored) {
+    const { calls, env } = await fakeGitHub(t);
+    const response = await worker.fetch(
+      webhook(
+        "issue_comment",
+        event(scenario.action, {
+          issue: { number: 42, state: "open", pull_request: {} },
+          ...scenario,
+        }),
+      ),
+      env,
+    );
+    assert.equal(response.status, 200);
+    assert.deepEqual(calls, []);
+  }
+  for (const pull of [
+    pr({ state: "closed" }),
+    pr({ merged: true }),
+    pr({ draft: true }),
+  ]) {
+    const { calls, env } = await fakeGitHub(t, { pull });
+    const response = await worker.fetch(
+      webhook(
+        "issue_comment",
+        event("created", {
+          issue: { number: 42, state: "open", pull_request: {} },
+          comment: { body: "/review", user: { login: "alice", type: "User" } },
+        }),
+      ),
+      env,
+    );
+    assert.equal(response.status, 200);
+    assert.equal(
+      calls.some((call) => call.path.endsWith("/dispatches")),
+      false,
+    );
+  }
+});
+
+test("native reruns only dispatch for the App's AI Review and an open non-draft PR", async (t) => {
+  const { calls, env } = await fakeGitHub(t);
+  const checkRun = {
+    name: "AI Review",
+    head_sha: head,
+    app: { id: 123, slug: "ai-review" },
+    check_suite: { pull_requests: [{ number: 42 }] },
+  };
+  const response = await worker.fetch(
+    webhook("check_run", event("rerequested", { check_run: checkRun })),
+    env,
+  );
+  assert.equal(response.status, 200);
+  assert.equal(
+    calls.filter((call) => call.path.endsWith("/dispatches")).length,
+    1,
+  );
+  const foreign = await fakeGitHub(t);
+  for (const check of [
+    { ...checkRun, name: "Other" },
+    { ...checkRun, app: { id: 999, slug: "another-app" } },
+  ]) {
+    const ignored = await worker.fetch(
+      webhook("check_run", event("rerequested", { check_run: check })),
+      foreign.env,
+    );
+    assert.equal(ignored.status, 200);
+  }
+  assert.deepEqual(foreign.calls, []);
+  const fallback = await fakeGitHub(t);
+  const withoutPulls = await worker.fetch(
+    webhook(
+      "check_run",
+      event("rerequested", {
+        check_run: { ...checkRun, check_suite: { pull_requests: [] } },
+      }),
+    ),
+    fallback.env,
+  );
+  assert.equal(withoutPulls.status, 200);
+  assert.equal(
+    fallback.calls.filter(
+      (call) => call.path === `/repos/acme/consumer/commits/${head}/pulls`,
+    ).length,
+    1,
+  );
+  assert.equal(
+    fallback.calls.filter((call) => call.path.endsWith("/dispatches")).length,
+    1,
+  );
+  const draft = await fakeGitHub(t, { pull: pr({ draft: true }) });
+  const ignored = await worker.fetch(
+    webhook("check_run", event("rerequested", { check_run: checkRun })),
+    draft.env,
+  );
+  assert.equal(ignored.status, 200);
+  assert.equal(
+    draft.calls.some((call) => call.path.endsWith("/dispatches")),
+    false,
+  );
+});
+
+test("reconciles the exact created Check Run when dispatch fails and never dispatches when check creation fails", async (t) => {
+  const failed = await fakeGitHub(t, { dispatchStatus: 503 });
+  const response = await worker.fetch(
+    webhook("pull_request", event("opened", { pull_request: pr() })),
+    failed.env,
+  );
+  assert.equal(response.status, 502);
+  const check = failed.checks.get(100);
+  assert(check);
+  assert.equal(check.status, "completed");
+  assert.equal(check.conclusion, "failure");
+  assert.deepEqual(check.output, {
+    title: "AI review dispatch failed",
+    summary:
+      "The AI review could not be dispatched. Click Re-run on this Check Run or comment /review to retry.",
+  });
+  assert.equal(
+    failed.calls.filter(
+      (call) =>
+        call.path === "/repos/acme/consumer/check-runs/100" &&
+        call.method === "PATCH",
+    ).length,
+    1,
+  );
+  const noCheck = await fakeGitHub(t, { checkStatus: 503 });
+  const rejected = await worker.fetch(
+    webhook("pull_request", event("opened", { pull_request: pr() })),
+    noCheck.env,
+  );
+  assert.equal(rejected.status, 502);
+  assert.equal(
+    noCheck.calls.some((call) => call.path.endsWith("/dispatches")),
+    false,
+  );
+});
