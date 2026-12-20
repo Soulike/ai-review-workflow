@@ -49,6 +49,12 @@ export function engineStage(jobs: unknown): EngineStage | undefined {
     : undefined;
 }
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") end--;
+  return value.slice(0, end);
+}
+
 export async function fetchEngineStage(
   api: string,
   repository: string,
@@ -65,7 +71,7 @@ export async function fetchEngineStage(
   }
   const octokit = new Octokit({
     auth: token,
-    baseUrl: api.replace(/\/+$/u, ""),
+    baseUrl: trimTrailingSlashes(api),
     userAgent: "Soulike-ai-review-workflow",
     request: {
       redirect: "error",

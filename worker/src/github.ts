@@ -195,6 +195,12 @@ function checkRun(value: unknown): CheckRun | undefined {
   };
 }
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") end--;
+  return value.slice(0, end);
+}
+
 export class GitHub {
   private appToken: Promise<string> | undefined;
   private readonly base: string;
@@ -202,7 +208,7 @@ export class GitHub {
   private readonly privateKey: string;
 
   constructor(base: string, appId: string, privateKey: string) {
-    this.base = base.replace(/\/+$/u, "");
+    this.base = trimTrailingSlashes(base);
     this.appId = appId;
     this.privateKey = privateKey;
   }
