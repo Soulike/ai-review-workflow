@@ -12,11 +12,45 @@ import {
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-async function openUrl(url: string): Promise<void> {
+export interface BrowserLaunch {
+  started: Promise<void>;
+  exited: Promise<number | null>;
+  detach(): void;
+}
+
+function launchBrowser(executable: string, args: string[]): BrowserLaunch {
+  const child = spawn(executable, args, { detached: true, stdio: "ignore" });
+  return {
+    started: new Promise<void>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("spawn", resolve);
+    }),
+    exited: new Promise<number | null>((resolve) => {
+      child.once("error", () => resolve(null));
+      child.once("exit", resolve);
+    }),
+    detach: () => child.unref(),
+  };
+}
+
+export async function openUrl(
+  url: string,
+  options: {
+    platform?: NodeJS.Platform;
+    launch?: (executable: string, args: string[]) => BrowserLaunch;
+    output?: (message: string) => void;
+    warn?: (message: string) => void;
+  } = {},
+): Promise<void> {
+  const platform = options.platform ?? process.platform;
+  const launch = options.launch ?? launchBrowser;
+  const output = options.output ?? console.log;
+  const warn = options.warn ?? console.warn;
+  output(`Opening ${url} (open it manually if the browser does not launch).`);
   const candidates =
-    process.platform === "darwin"
+    platform === "darwin"
       ? [["open", url]]
-      : process.platform === "win32"
+      : platform === "win32"
         ? [["rundll32", "url.dll,FileProtocolHandler", url]]
         : [
             ["wslview", url],
@@ -25,16 +59,15 @@ async function openUrl(url: string): Promise<void> {
   for (const [executable, ...args] of candidates) {
     if (executable === undefined) continue;
     try {
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn(executable, args, {
-          detached: true,
-          stdio: "ignore",
-        });
-        child.once("error", reject);
-        child.once("spawn", () => {
-          child.unref();
-          resolve();
-        });
+      const browser = launch(executable, args);
+      await browser.started;
+      browser.detach();
+      void browser.exited.then((code) => {
+        if (code !== 0) {
+          warn(
+            `Browser launcher ${executable} exited ${code ?? "without a status"}; open manually: ${url}`,
+          );
+        }
       });
       return;
     } catch (error) {
@@ -43,14 +76,14 @@ async function openUrl(url: string): Promise<void> {
         "code" in error &&
         error.code === "ENOENT"
       )) {
-        console.warn(
+        warn(
           `Could not open ${url}: ${error instanceof Error ? error.message : String(error)}`,
         );
         return;
       }
     }
   }
-  console.warn(`Could not open a browser; visit ${url}`);
+  warn(`Could not open a browser; visit ${url}`);
 }
 
 const host: WizardHost = {
