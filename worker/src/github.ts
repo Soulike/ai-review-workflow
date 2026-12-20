@@ -9,6 +9,11 @@ export class GitHubError extends Error {
   }
 }
 
+const CENTRAL_OWNER = "Soulike";
+const CENTRAL_REPOSITORY = "ai-review-workflow";
+const CENTRAL_WORKFLOW = "app-review.yml";
+const CENTRAL_REF = "main";
+
 export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -259,32 +264,39 @@ export class GitHub {
     return this.appToken;
   }
 
-  async installationToken(
+  private async installationToken(
     installation: number,
-    repo: Repository | string,
-    permissions?: Record<string, string>,
+    repo: string,
+    permissions: Record<string, "read" | "write">,
   ): Promise<string> {
-    const name = typeof repo === "string" ? repo : repo.name;
     const data = await this.request(
       `/app/installations/${installation}/access_tokens`,
       await this.jwt(),
       "POST",
-      { repositories: [name], ...(permissions ? { permissions } : {}) },
+      { repositories: [repo], permissions },
     );
     if (record(data) && typeof data.token === "string" && data.token)
       return data.token;
     throw new Error("GitHub returned no installation token");
   }
 
+  async consumerToken(installation: number, repo: Repository): Promise<string> {
+    return this.installationToken(installation, repo.name, {
+      checks: "write",
+      metadata: "read",
+      pull_requests: "read",
+    });
+  }
+
   async centralToken(): Promise<string> {
     const data = await this.request(
-      "/repos/Soulike/ai-review-workflow/installation",
+      `/repos/${CENTRAL_OWNER}/${CENTRAL_REPOSITORY}/installation`,
       await this.jwt(),
     );
     const id = record(data) ? number(data.id) : undefined;
     if (id === undefined)
       throw new Error("GitHub returned no central App installation");
-    return this.installationToken(id, "ai-review-workflow", {
+    return this.installationToken(id, CENTRAL_REPOSITORY, {
       actions: "write",
     });
   }
@@ -420,11 +432,11 @@ export class GitHub {
     forceFull: boolean,
   ): Promise<void> {
     await this.request(
-      "/repos/Soulike/ai-review-workflow/actions/workflows/app-review.yml/dispatches",
+      `/repos/${CENTRAL_OWNER}/${CENTRAL_REPOSITORY}/actions/workflows/${CENTRAL_WORKFLOW}/dispatches`,
       token,
       "POST",
       {
-        ref: "main",
+        ref: CENTRAL_REF,
         inputs: {
           repo: repo.fullName,
           pr_number: String(pr.number),
