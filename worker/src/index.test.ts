@@ -93,6 +93,8 @@ async function fakeGitHub(
     centralTokenStatus?: number;
     checkStatus?: number;
     workflowRuns?: Record<string, unknown>[];
+    pulls?: Record<number, Record<string, unknown>>;
+    commitPulls?: Record<string, unknown>[];
   } = {},
 ) {
   const calls: Call[] = [];
@@ -148,8 +150,12 @@ async function fakeGitHub(
             ? {}
             : { permission: options.permission ?? "write" },
         );
-      } else if (url.pathname === "/repos/acme/consumer/pulls/42") {
-        send(200, options.pull ?? pr());
+      } else if (/^\/repos\/acme\/consumer\/pulls\/\d+$/u.test(url.pathname)) {
+        const number = Number(url.pathname.split("/").at(-1));
+        const pull =
+          options.pulls?.[number] ??
+          (number === 42 ? (options.pull ?? pr()) : undefined);
+        send(pull === undefined ? 404 : 200, pull);
       } else if (url.pathname.startsWith("/repos/acme/consumer/commits/")) {
         if (url.pathname.endsWith("/check-runs")) {
           assert.equal(url.searchParams.get("check_name"), "AI Review");
@@ -161,7 +167,7 @@ async function fakeGitHub(
             ),
           });
         } else if (url.pathname.endsWith("/pulls")) {
-          send(200, [pr()]);
+          send(200, options.commitPulls ?? [pr()]);
         } else send(404);
       } else if (
         url.pathname === "/repos/acme/consumer/check-runs" &&
@@ -347,6 +353,7 @@ test("dispatches an authorized public PR with an App JWT and separately scoped t
   assert.equal(check.name, "AI Review");
   assert.equal(check.head_sha, head);
   assert.equal(check.status, "in_progress");
+  assert.equal(check.external_id, "ai-review:acme/consumer#42");
   const dispatch = calls.find((call) => call.path.endsWith("/dispatches"));
   assert(dispatch);
   assert.equal(dispatch.authorization, "Bearer central-token");
@@ -692,6 +699,7 @@ test("records non-passing draft status and never dispatches for draft PRs", asyn
     );
     assert(draft);
     assert.equal(draft.conclusion, "cancelled");
+    assert.equal(draft.external_id, "ai-review:acme/consumer#42");
     assert.deepEqual(draft.output, {
       title: "Draft pull request",
       summary:
@@ -797,6 +805,135 @@ test("every same-head replacement cancels old App checks before dispatch", async
     );
     assert.ok(patch >= 0 && patch < dispatch);
   }
+});
+
+test("shared heads cannot supersede another PR's check or select its native rerun", async (t) => {
+  const owned = { slug: "ai-review", id: 123 };
+  const shared = await fakeGitHub(t, {
+    runs: [
+      {
+        id: 1,
+        sha: head,
+        name: "AI Review",
+        status: "in_progress",
+        app: owned,
+        external_id: "ai-review:acme/consumer#42",
+      },
+      {
+        id: 2,
+        sha: head,
+        name: "AI Review",
+        status: "in_progress",
+        app: owned,
+        external_id: "ai-review:acme/consumer#43",
+      },
+      {
+        id: 3,
+        sha: head,
+        name: "AI Review",
+        status: "in_progress",
+        app: owned,
+        external_id: "ai-review:other/consumer#42",
+      },
+    ],
+    workflowRuns: [
+      {
+        id: 20,
+        display_title: "AI Review acme/consumer#42 @ abc (1)",
+        status: "in_progress",
+      },
+      {
+        id: 21,
+        display_title: "AI Review acme/consumer#43 @ abc (2)",
+        status: "in_progress",
+      },
+    ],
+  });
+  const response = await worker.fetch(
+    webhook(
+      "pull_request",
+      event("synchronize", {
+        pull_request: pr(),
+        before: previous,
+        after: head,
+      }),
+    ),
+    shared.env,
+  );
+  assert.equal(response.status, 200);
+  assert.equal(shared.checks.get(1)?.conclusion, "cancelled");
+  assert.equal(shared.checks.get(2)?.conclusion, undefined);
+  assert.equal(shared.checks.get(3)?.conclusion, undefined);
+  assert.deepEqual(
+    shared.calls
+      .filter((call) => call.path.endsWith("/cancel"))
+      .map((call) => call.path),
+    ["/repos/Soulike/ai-review-workflow/actions/runs/20/cancel"],
+  );
+
+  const rerun = await fakeGitHub(t, {
+    pulls: { 42: pr(), 43: pr({ number: 43 }) },
+    commitPulls: [pr(), pr({ number: 43 })],
+  });
+  const check = {
+    name: "AI Review",
+    head_sha: head,
+    app: owned,
+    external_id: "ai-review:acme/consumer#43",
+    check_suite: { pull_requests: [{ number: 42 }, { number: 43 }] },
+  };
+  assert.equal(
+    (
+      await worker.fetch(
+        webhook("check_run", event("rerequested", { check_run: check })),
+        rerun.env,
+      )
+    ).status,
+    200,
+  );
+  const dispatch = rerun.calls.find((call) =>
+    call.path.endsWith("/dispatches"),
+  );
+  assert.ok(
+    dispatch &&
+      typeof dispatch.body === "object" &&
+      dispatch.body !== null &&
+      "inputs" in dispatch.body,
+  );
+  assert.ok(
+    typeof dispatch.body.inputs === "object" &&
+      dispatch.body.inputs !== null &&
+      "pr_number" in dispatch.body.inputs,
+  );
+  assert.equal(dispatch.body.inputs.pr_number, "43");
+
+  const ambiguous = await fakeGitHub(t, {
+    commitPulls: [pr(), pr({ number: 43 })],
+  });
+  for (const candidate of [
+    { ...check, external_id: undefined },
+    { ...check, external_id: "ai-review:other/consumer#42" },
+    { ...check, external_id: "ai-review:acme/consumer#42", head_sha: previous },
+    {
+      ...check,
+      external_id: "ai-review:acme/consumer#42",
+      head_sha: undefined,
+    },
+  ]) {
+    assert.equal(
+      (
+        await worker.fetch(
+          webhook("check_run", event("rerequested", { check_run: candidate })),
+          ambiguous.env,
+        )
+      ).status,
+      200,
+    );
+  }
+  assert.equal(
+    ambiguous.calls.some((call) => call.path.endsWith("/dispatches")),
+    false,
+  );
 });
 
 test("an untrusted push cancels the matching active central Actions run without selecting from event data", async (t) => {

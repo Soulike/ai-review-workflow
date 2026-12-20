@@ -26,6 +26,10 @@ dependency is installed in the root package's production dependencies.
   App credential holder could mint other tokens; this is Worker-side
   narrowing, not an installation-specific GitHub permission setting.
 - Wrangler's script name is `ai-review-webhook`.
+- App-owned Check Runs carry `external_id: ai-review:<repo>#<pr>` to bind
+  supersession and native reruns to their pull request, including when two PRs
+  share a head. Older checks without that field are used only when GitHub
+  identifies exactly one owning PR.
 
 Configure the first four values as Cloudflare Worker secrets or variables (the
 private key and webhook secret are secrets). The Worker does not read process

@@ -1,6 +1,7 @@
 import {
   GitHub,
   GitHubError,
+  checkRunPullRequest,
   isBot,
   ownedByApp,
   pullRequest,
@@ -53,8 +54,10 @@ async function cancel(
   token: string,
   shas: string[],
   env: Env,
+  pr: number,
 ): Promise<number[]> {
   const ids = new Set<number>();
+  const legacyOwners = new Map<string, number[]>();
   for (const sha of new Set(shas)) {
     for (const run of await api.checkRuns(repo, token, sha)) {
       if (
@@ -64,6 +67,18 @@ async function cancel(
         ids.has(run.id)
       )
         continue;
+      const owner = checkRunPullRequest(repo, run.externalId);
+      if (owner === null || (owner !== undefined && owner !== pr)) continue;
+      if (owner === undefined) {
+        let candidates = run.pullRequests;
+        if (candidates.length === 0) {
+          candidates =
+            legacyOwners.get(sha) ??
+            (await api.pullsForCommit(repo, token, sha));
+          legacyOwners.set(sha, candidates);
+        }
+        if (candidates.length !== 1 || candidates[0] !== pr) continue;
+      }
       ids.add(run.id);
       await api.updateCheck(
         repo,
@@ -88,9 +103,12 @@ async function startReview(
   alreadyCancelled = false,
 ): Promise<Response> {
   if (!alreadyCancelled) {
-    await cancelActions(api, await cancel(api, repo, token, [pr.head], env));
+    await cancelActions(
+      api,
+      await cancel(api, repo, token, [pr.head], env, pr.number),
+    );
   }
-  const check = await api.createCheck(repo, token, pr.head);
+  const check = await api.createCheck(repo, token, pr);
   try {
     const centralToken = await api.centralToken();
     await api.dispatch(centralToken, repo, pr, check, forceFull);
@@ -207,11 +225,11 @@ async function handle(
         payload.after !== "0".repeat(40)
       )
         shas.push(payload.after);
-      const cancelled = await cancel(api, repo, token, shas, env);
+      const cancelled = await cancel(api, repo, token, shas, env, pr.number);
       await cancelActions(api, cancelled);
     }
     if (pr.draft || action === "converted_to_draft") {
-      await api.createCheck(repo, token, pr.head, true);
+      await api.createCheck(repo, token, pr, true);
       if (!authorized) return response(403, "Collaborator permission required");
       return response(200, "Draft review skipped");
     }
@@ -243,21 +261,36 @@ async function handle(
   const check = payload.check_run;
   if (!record(check)) return response(400, "Invalid check run");
   const suite = check.check_suite;
-  const candidates = [
-    ...pullCandidates(check.pull_requests),
-    ...pullCandidates(record(suite) ? suite.pull_requests : undefined),
-  ];
+  const owner = checkRunPullRequest(repo, check.external_id);
+  if (owner === null) return response(200, "Ignored");
+  let candidates =
+    owner === undefined
+      ? [
+          ...pullCandidates(check.pull_requests),
+          ...pullCandidates(record(suite) ? suite.pull_requests : undefined),
+        ]
+      : [owner];
+  candidates = [...new Set(candidates)];
   if (
+    owner === undefined &&
     candidates.length === 0 &&
     typeof check.head_sha === "string" &&
     check.head_sha
   )
     candidates.push(...(await api.pullsForCommit(repo, token, check.head_sha)));
-  for (const number of new Set(candidates)) {
-    const pr = await api.pullRequest(repo, token, number);
-    if (pr && pr.state === "open" && !pr.draft && !pr.merged)
-      return await startReview(api, repo, token, pr, false, env);
-  }
+  candidates = [...new Set(candidates)];
+  if (candidates.length !== 1 || candidates[0] === undefined)
+    return response(200, "Ignored");
+  const pr = await api.pullRequest(repo, token, candidates[0]);
+  if (
+    pr &&
+    pr.state === "open" &&
+    !pr.draft &&
+    !pr.merged &&
+    typeof check.head_sha === "string" &&
+    check.head_sha === pr.head
+  )
+    return await startReview(api, repo, token, pr, false, env);
   return response(200, "Ignored");
 }
 

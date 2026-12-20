@@ -204,6 +204,25 @@ export interface CheckRun {
   name: string | undefined;
   status: string | undefined;
   app: unknown;
+  externalId: string | undefined;
+  pullRequests: number[];
+}
+
+export function checkRunOwner(repo: Repository, pr: number): string {
+  return `ai-review:${repo.fullName.toLowerCase()}#${pr}`;
+}
+
+export function checkRunPullRequest(
+  repo: Repository,
+  value: unknown,
+): number | null | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string") return null;
+  const prefix = `ai-review:${repo.fullName.toLowerCase()}#`;
+  if (!value.toLowerCase().startsWith(prefix)) return null;
+  const suffix = value.slice(prefix.length);
+  if (!/^[1-9][0-9]*$/u.test(suffix)) return null;
+  return number(Number(suffix)) ?? null;
 }
 
 function checkRun(value: unknown): CheckRun | undefined {
@@ -216,6 +235,12 @@ function checkRun(value: unknown): CheckRun | undefined {
     name: text(value.name),
     status: text(value.status),
     app: value.app ?? (record(suite) ? suite.app : undefined),
+    externalId: text(value.external_id),
+    pullRequests: Array.isArray(value.pull_requests)
+      ? value.pull_requests
+          .map(pullRequestNumber)
+          .filter((entry): entry is number => entry !== undefined)
+      : [],
   };
 }
 
@@ -376,7 +401,7 @@ export class GitHub {
   async createCheck(
     repo: Repository,
     token: string,
-    sha: string,
+    pr: PullRequest,
     draft = false,
   ): Promise<number> {
     const data = await this.request(
@@ -385,7 +410,8 @@ export class GitHub {
       "POST",
       {
         name: "AI Review",
-        head_sha: sha,
+        head_sha: pr.head,
+        external_id: checkRunOwner(repo, pr.number),
         ...(draft
           ? {
               status: "completed",
