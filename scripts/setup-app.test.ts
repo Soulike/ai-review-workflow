@@ -10,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import {
@@ -394,12 +394,28 @@ test("unanswered input EOF rejects instead of leaving the wizard pending", async
 
 test("wizard CLI exits unsuccessfully when stdin ends before an answer", async (t) => {
   const { directory } = await fixture(t);
+  const launcher = join(
+    directory,
+    process.platform === "win32"
+      ? "rundll32.cmd"
+      : process.platform === "darwin"
+        ? "open"
+        : "wslview",
+  );
+  await writeFile(launcher, "#!/usr/bin/env node\nprocess.exit(0);\n");
+  await chmod(launcher, 0o755);
   const result = spawnSync(process.execPath, ["scripts/setup-app.ts"], {
     cwd: new URL("../", import.meta.url),
-    env: { ...process.env, ENV_FILE: join(directory, "cli.env") },
+    env: {
+      ...process.env,
+      PATH: `${directory}${process.platform === "win32" ? ";" : ":"}${dirname(process.execPath)}`,
+      ENV_FILE: join(directory, "cli.env"),
+    },
     input: "",
     encoding: "utf8",
   });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /input ended|end of input|EOF/iu);
+  assert.doesNotMatch(result.stdout, /Opening /u);
+  assert.match(result.stdout, /Open manually/u);
 });

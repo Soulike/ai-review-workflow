@@ -37,6 +37,7 @@ export async function openUrl(
   url: string,
   options: {
     platform?: NodeJS.Platform;
+    interactive?: boolean;
     launch?: (executable: string, args: string[]) => BrowserLaunch;
     output?: (message: string) => void;
     warn?: (message: string) => void;
@@ -46,6 +47,12 @@ export async function openUrl(
   const launch = options.launch ?? launchBrowser;
   const output = options.output ?? console.log;
   const warn = options.warn ?? console.warn;
+  const interactive =
+    options.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  if (!interactive) {
+    output(`Open manually: ${url}`);
+    return;
+  }
   output(`Opening ${url} (open it manually if the browser does not launch).`);
   const candidates =
     platform === "darwin"

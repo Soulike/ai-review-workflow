@@ -130,8 +130,9 @@ pnpm setup:app
 
 Run it from a checkout containing the Worker. Install dependencies first with
 `pnpm install --frozen-lockfile --ignore-scripts`. It opens the exact GitHub
-and Cloudflare surfaces in dependency order, captures secrets with hidden
-input, and saves rerun state in ignored
+and Cloudflare surfaces in dependency order when run in an interactive
+terminal; non-interactive runs print the URLs without launching a browser.
+It captures secrets with hidden input and saves rerun state in ignored
 `.cache/ai-review-provisioning/values.env` with mode `0600` on creation.
 Central GitHub Actions secrets and variables are written via authenticated
 `gh` when confirmed.

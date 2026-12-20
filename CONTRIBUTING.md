@@ -103,7 +103,8 @@ pnpm-workspace.yaml                Workspace boundary isolating workflow runtime
 - The [provisioning wizard](scripts/setup-app.ts) is repeatable and human-only.
   Run it with `pnpm setup:app`. It uses `cf` for optional account discovery
   from an existing login and pinned Worker Wrangler for deployments, public
-  variables, and secrets. Do not execute the interactive setup in tests or CI;
+  variables, and secrets. Non-interactive invocations print URLs without
+  launching a browser. Do not execute the interactive setup in tests or CI;
   validate with `pnpm typecheck` and `node --test scripts/setup-app.test.ts`,
   which injects a fake host and never calls GitHub or Cloudflare.
 - Worker build/deploy dependencies belong only in `worker/`. Root
