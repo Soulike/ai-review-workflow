@@ -6,6 +6,8 @@
     "test": "node --test 'src/*.test.ts'",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src --max-warnings 0",
+    "format:check": "prettier --check .",
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test",
     "build": "wrangler deploy --dry-run",
     "deploy": "wrangler deploy"
   },
@@ -13,6 +15,7 @@
     "@cloudflare/workers-types": "^5.20261217.1",
     "@types/node": "^24.13.3",
     "eslint": "^10.10.0",
+    "prettier": "^3.9.6",
     "typescript": "~6.0.3",
     "wrangler": "^4.176.0"
   }

@@ -13,12 +13,13 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "worker:check": "pnpm --ignore-workspace --dir worker --config.verify-deps-before-run=false run check",
     "preflight": "node scripts/preflight.ts",
     "workflows:compile": "node scripts/compile.ts",
     "tools:setup": "bash scripts/setup-ci-tools.sh",
     "workflows:check": "node scripts/check.ts",
     "workflows:lint": "node scripts/lint-workflows.ts",
-    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm workflows:check && pnpm workflows:lint"
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm worker:check && pnpm test && pnpm workflows:check && pnpm workflows:lint"
   },
   "dependencies": {
     "@octokit/rest": "^22.0.1",

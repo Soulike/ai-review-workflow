@@ -27,8 +27,24 @@ environment variables; Cloudflare provides the bindings to `fetch`.
 
 ## Validation
 
-From the workspace root: `pnpm --filter worker test`,
-`pnpm --filter worker typecheck`, `pnpm --filter worker lint`, and
-`pnpm --filter worker build`. The build uses Wrangler's dry run; `deploy` runs
-Wrangler deployment and is reserved for the central deployment workflow.
-Tests start ephemeral local GitHub HTTP servers and do not call Cloudflare.
+From the workspace root, run `pnpm worker:check` to validate Worker typecheck,
+lint, formatting, and tests. The same command runs in pull-request CI and in
+the deployment workflow before publishing. To run a single check, use
+`pnpm --dir worker run typecheck`, `pnpm --dir worker run lint`,
+`pnpm --dir worker run format:check`, or `pnpm --dir worker run test`.
+`pnpm --dir worker run build` uses Wrangler's dry run. Tests start ephemeral
+local GitHub HTTP servers and do not call Cloudflare.
+
+## Deployment
+
+The `Deploy Worker` GitHub Actions workflow deploys on pushes to `main` that
+touch `worker/**`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, or the deployment
+workflow itself. It can also be dispatched manually from `main`. It runs the
+full Worker checks before deploying; failures prevent deployment. Cloudflare
+credentials are available only to the deployment step and never to pull
+requests.
+
+Configure the repository Actions secrets `CLOUDFLARE_API_TOKEN` (scoped to
+`Workers Scripts: Edit` for the intended account) and `CLOUDFLARE_ACCOUNT_ID`.
+`pnpm --dir worker run deploy` invokes Wrangler deployment and is reserved for
+the central workflow.
