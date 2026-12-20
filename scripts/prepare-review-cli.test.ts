@@ -429,6 +429,10 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
     GITHUB_REPOSITORY: "Soulike/ai-review-workflow",
     GITHUB_API_URL: apiBaseUrl,
   };
+  await writeFile(
+    path.join(commentMemoryDir, "unrelated-slot.md"),
+    "unrelated slot\n",
+  );
   const verified = await execute(
     process.execPath,
     [verifyCommentMemoryEntrypoint, "--comment-memory-dir", commentMemoryDir],
@@ -440,6 +444,7 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
     },
   );
   assert.match(verified.stdout, /Verified 1 comment-memory origin/u);
+  assert.deepEqual(await readdir(commentMemoryDir), ["ai-review-state.md"]);
   assert.equal(await readFile(statePath, "utf8"), stateBody);
   const { stdout } = await execute(
     process.execPath,
