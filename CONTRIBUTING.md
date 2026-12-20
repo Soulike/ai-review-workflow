@@ -163,8 +163,10 @@ are `invalid-config`, `engine`, `threat-detection`, `comment-memory`,
 (`AI_REVIEW_ERROR_FIELD`) or a safe diagnostic; forward the field when known.
 The reporter preserves safe configuration diagnostics and emits fixed
 uncertainty and recovery for stage failures instead of echoing unverified
-causes. `--mode` (`AI_REVIEW_MODE`) is `incremental` or `full`, or can be
-derived from `--force-full` (`AI_REVIEW_FORCE_FULL`). `--model`
+causes. `--mode` (`AI_REVIEW_MODE`) is `incremental` or `full`; the App
+forwards the completed review's selected mode. `--force-full`
+(`AI_REVIEW_FORCE_FULL`) implies `full` only when true; false leaves an
+unavailable mode unknown. `--model`
 (`AI_REVIEW_MODEL`) is optional when unavailable. Missing context is explicitly
 marked `not available` in the Check Run summary.
 

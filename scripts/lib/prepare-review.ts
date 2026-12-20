@@ -48,6 +48,7 @@ export type PrepareReviewOptions = {
   readonly guardrails?: AgentGuardrailsOptions;
   readonly trustedBotLogin?: string;
   readonly forceFull?: boolean;
+  readonly skipCommentMemory?: boolean;
 };
 
 export type PreparedReview = ReviewSettings & {
@@ -186,18 +187,21 @@ export async function prepareReview(
   ) {
     throw new Error("Conflicting trusted bot login options.");
   }
-  const verifiedCommentMemory = await verifyAndCleanCommentMemory({
-    repository: commentMemory.repository,
-    prNumber: target.prNumber,
-    token,
-    ...(trustedBotLogin !== undefined ? { trustedBotLogin } : {}),
-    ...(commentMemory.apiBaseUrl !== undefined
-      ? { apiBaseUrl: commentMemory.apiBaseUrl }
-      : {}),
-    ...(commentMemory.commentMemoryDir !== undefined
-      ? { commentMemoryDir: commentMemory.commentMemoryDir }
-      : {}),
-  });
+  const verifiedCommentMemory =
+    options?.skipCommentMemory === true
+      ? { scannedComments: 0, removedUnrelatedFiles: [] }
+      : await verifyAndCleanCommentMemory({
+          repository: commentMemory.repository,
+          prNumber: target.prNumber,
+          token,
+          ...(trustedBotLogin !== undefined ? { trustedBotLogin } : {}),
+          ...(commentMemory.apiBaseUrl !== undefined
+            ? { apiBaseUrl: commentMemory.apiBaseUrl }
+            : {}),
+          ...(commentMemory.commentMemoryDir !== undefined
+            ? { commentMemoryDir: commentMemory.commentMemoryDir }
+            : {}),
+        });
   const rawDiffStat = await git(
     "-c",
     "core.quotepath=false",

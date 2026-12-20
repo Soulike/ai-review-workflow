@@ -13,6 +13,7 @@ export type AppReviewOutcomeInput = {
   errorField: string;
   staleReason: string;
   resultFile: string;
+  stageFailure?: string;
 };
 
 function failure(code = "engine"): CheckRunOutcome {
@@ -47,12 +48,24 @@ export async function appReviewOutcome(
         ? input.tavilyResult
         : "";
   if (engineResult === "cancelled") return { state: "cancelled" };
-  if (engineResult !== "success") return failure();
+  if (engineResult !== "success") {
+    return failure(
+      input.stageFailure === "threat-detection" ||
+        input.stageFailure === "comment-memory" ||
+        input.stageFailure === "publication"
+        ? input.stageFailure
+        : "engine",
+    );
+  }
   try {
     const result = readReviewResult(
       JSON.parse(await readFile(input.resultFile, "utf8")),
     );
-    return { state: "ready", verdict: result.verdict };
+    return {
+      state: "ready",
+      verdict: result.verdict,
+      ...(result.mode === undefined ? {} : { mode: result.mode }),
+    };
   } catch {
     return failure();
   }
