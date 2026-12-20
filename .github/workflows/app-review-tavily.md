@@ -4,6 +4,7 @@ name: App AI review (Tavily MCP)
 on:
   github-token: ${{ secrets.GITHUB_TOKEN }}
   needs: [prepare]
+  roles: all
   workflow_call:
     inputs:
       repo:

@@ -31,18 +31,11 @@ runtimes:
     version: "lts/*"
 
 pre-agent-steps:
-  - name: Check out trusted root instructions
-    uses: actions/checkout@v7
-    with:
-      repository: ${{ job.workflow_repository }}
-      ref: ${{ job.workflow_sha }}
-      persist-credentials: false
   - name: Check out the exact consumer base
     uses: actions/checkout@v7
     with:
       repository: ${{ inputs.repo }}
       ref: ${{ inputs.base_sha }}
-      path: consumer
       fetch-depth: 0
       persist-credentials: false
       token: ${{ steps.github-mcp-app-token.outputs.token }}
@@ -79,7 +72,16 @@ pre-agent-steps:
         setupGlobals(core, github, context, exec, io, getOctokit);
         const { main } = require(path.join(actionsDir, 'setup_comment_memory_files.cjs'));
         await main();
+  - name: Verify comment-memory origin
+    env:
+      GITHUB_TOKEN: ${{ steps.github-mcp-app-token.outputs.token }}
+      GITHUB_REPOSITORY: ${{ inputs.repo }}
+      GITHUB_API_URL: ${{ github.api_url }}
+      AI_REVIEW_PR_NUMBER: ${{ inputs.pr_number }}
+      AI_REVIEW_TRUSTED_BOT_LOGIN: ${{ vars.AI_REVIEW_APP_SLUG }}[bot]
+    run: node workflow/scripts/verify-comment-memory.ts
   - name: Prepare trusted review evidence
+    id: review-evidence
     env:
       GITHUB_TOKEN: ${{ steps.github-mcp-app-token.outputs.token }}
       GITHUB_REPOSITORY: ${{ inputs.repo }}
@@ -93,7 +95,7 @@ pre-agent-steps:
       AI_REVIEW_PR_NUMBER: ${{ inputs.pr_number }}
       AI_REVIEW_TRUSTED_BOT_LOGIN: ${{ vars.AI_REVIEW_APP_SLUG }}[bot]
       AI_REVIEW_FORCE_FULL: ${{ inputs.force-full }}
-    run: node workflow/scripts/prepare-review.ts --repository-root consumer --workspace-root "$GITHUB_WORKSPACE"
+    run: node workflow/scripts/prepare-review.ts --repository-root "$GITHUB_WORKSPACE" --workspace-root "$GITHUB_WORKSPACE" --consumer-workspace --skip-comment-memory
   - name: Install latest review plugins
     env:
       COPILOT_GITHUB_TOKEN: ${{ github.token }}
@@ -128,6 +130,11 @@ safe-outputs:
           required: true
           type: choice
           options: [approved, needs-change]
+        mode:
+          description: The review mode actually selected by workflow-review-pull-request; full for an explicit full request or an ineligible prior review.
+          required: true
+          type: choice
+          options: [full, incremental]
       steps:
         - name: Check out result implementation
           uses: actions/checkout@v7
@@ -248,6 +255,12 @@ jobs:
         with:
           name: ${{ needs.agent.outputs.artifact_prefix }}review-result
           path: /tmp/review-result
+      - name: Verify review publication
+        if: needs.safe_outputs.result == 'success'
+        env:
+          AI_REVIEW_PUBLICATION_STATUS: ${{ needs.safe_outputs.outputs.process_safe_outputs_status }}
+          AI_REVIEW_PUBLICATION_ITEMS_APPLIED: ${{ needs.safe_outputs.outputs.process_safe_outputs_items_applied }}
+        run: node scripts/review-gate.ts --publication-only
       - name: Enforce structured verdict
         id: verdict
         env:

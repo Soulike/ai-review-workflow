@@ -1,5 +1,6 @@
 export type ReviewVerdict = "approved" | "needs-change";
-export type ReviewResult = { verdict: ReviewVerdict };
+export type ReviewMode = "full" | "incremental";
+export type ReviewResult = { verdict: ReviewVerdict; mode?: ReviewMode };
 
 const failingSafeOutputTypes = new Set([
   "missing_data",
@@ -16,7 +17,11 @@ export function readReviewResult(value: unknown): ReviewResult {
   ) {
     throw new Error("Expected a structured approved or needs-change verdict.");
   }
-  return { verdict: value.verdict };
+  const mode = "mode" in value ? value.mode : undefined;
+  if (mode !== undefined && mode !== "full" && mode !== "incremental") {
+    throw new Error("Expected review mode full or incremental.");
+  }
+  return { verdict: value.verdict, ...(mode === undefined ? {} : { mode }) };
 }
 
 export function resultFromSafeOutputs(output: unknown): ReviewResult {

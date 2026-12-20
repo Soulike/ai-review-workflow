@@ -92,6 +92,7 @@ async function fakeGitHub(
     centralInstallationStatus?: number;
     centralTokenStatus?: number;
     checkStatus?: number;
+    workflowRuns?: Record<string, unknown>[];
   } = {},
 ) {
   const calls: Call[] = [];
@@ -190,6 +191,22 @@ async function fakeGitHub(
         "/repos/Soulike/ai-review-workflow/actions/workflows/app-review.yml/dispatches"
       ) {
         send(options.dispatchStatus ?? 204);
+      } else if (
+        url.pathname ===
+        "/repos/Soulike/ai-review-workflow/actions/workflows/app-review.yml/runs"
+      ) {
+        send(200, {
+          workflow_runs: (options.workflowRuns ?? []).filter(
+            (run) => run.status === url.searchParams.get("status"),
+          ),
+        });
+      } else if (
+        url.pathname.startsWith(
+          "/repos/Soulike/ai-review-workflow/actions/runs/",
+        ) &&
+        url.pathname.endsWith("/cancel")
+      ) {
+        send(202);
       } else send(404);
     })().catch((error: unknown) => {
       response.writeHead(500).end(String(error));
@@ -661,6 +678,7 @@ test("records non-passing draft status and never dispatches for draft PRs", asyn
         },
       ],
     });
+
     const response = await worker.fetch(
       webhook(
         "pull_request",
@@ -683,13 +701,159 @@ test("records non-passing draft status and never dispatches for draft PRs", asyn
       calls.some((call) => call.path.endsWith("/dispatches")),
       false,
     );
+    assert.equal(checks.get(1)?.conclusion, "cancelled");
+  }
+});
+
+test("untrusted pushes and draft events reconcile prior App checks without dispatching", async (t) => {
+  for (const action of [
+    "synchronize",
+    "converted_to_draft",
+    "opened",
+    "reopened",
+  ]) {
+    const { calls, checks, env } = await fakeGitHub(t, {
+      permission: "read",
+      runs: [
+        {
+          id: 1,
+          sha: previous,
+          name: "AI Review",
+          status: "in_progress",
+          app: { slug: "ai-review" },
+        },
+      ],
+    });
+    const response = await worker.fetch(
+      webhook(
+        "pull_request",
+        event(action, {
+          pull_request: pr({ draft: action !== "synchronize" }),
+          before: previous,
+          after: head,
+        }),
+      ),
+      env,
+    );
+    assert.equal(response.status, 403);
+    assert.equal(checks.get(1)?.conclusion, "cancelled");
     assert.equal(
-      checks.get(1)?.conclusion,
-      action === "converted_to_draft" || action === "synchronize"
-        ? "cancelled"
-        : undefined,
+      calls.some((call) => call.path.endsWith("/dispatches")),
+      false,
+    );
+    assert.equal(
+      calls.filter(
+        (call) => call.method === "POST" && call.path.endsWith("/check-runs"),
+      ).length,
+      action === "synchronize" ? 0 : 1,
     );
   }
+});
+
+test("every same-head replacement cancels old App checks before dispatch", async (t) => {
+  for (const trigger of ["comment", "rerun", "opened"]) {
+    const { calls, checks, env } = await fakeGitHub(t, {
+      runs: [
+        {
+          id: 1,
+          sha: head,
+          name: "AI Review",
+          status: "in_progress",
+          app: { slug: "ai-review" },
+        },
+      ],
+    });
+
+    const request =
+      trigger === "comment"
+        ? webhook(
+            "issue_comment",
+            event("created", {
+              issue: { number: 42, state: "open", pull_request: {} },
+              comment: {
+                body: "/review",
+                user: { login: "alice", type: "User" },
+              },
+            }),
+          )
+        : trigger === "rerun"
+          ? webhook(
+              "check_run",
+              event("rerequested", {
+                check_run: {
+                  name: "AI Review",
+                  head_sha: head,
+                  app: { id: 123, slug: "ai-review" },
+                  check_suite: { pull_requests: [{ number: 42 }] },
+                },
+              }),
+            )
+          : webhook("pull_request", event("opened", { pull_request: pr() }));
+    assert.equal((await worker.fetch(request, env)).status, 200);
+    assert.equal(checks.get(1)?.conclusion, "cancelled");
+    const patch = calls.findIndex((call) => call.method === "PATCH");
+    const dispatch = calls.findIndex((call) =>
+      call.path.endsWith("/dispatches"),
+    );
+    assert.ok(patch >= 0 && patch < dispatch);
+  }
+});
+
+test("an untrusted push cancels the matching active central Actions run without selecting from event data", async (t) => {
+  const { calls, checks, env } = await fakeGitHub(t, {
+    permission: "read",
+    runs: [
+      {
+        id: 1,
+        sha: previous,
+        name: "AI Review",
+        status: "in_progress",
+        app: { slug: "ai-review" },
+      },
+    ],
+    workflowRuns: [
+      {
+        id: 20,
+        display_title: "AI Review acme/consumer#42 @ abc (1)",
+        status: "in_progress",
+      },
+      {
+        id: 21,
+        display_title: "AI Review acme/consumer#42 @ abc (11)",
+        status: "in_progress",
+      },
+      {
+        id: 22,
+        display_title: "AI Review acme/consumer#42 @ abc (1)",
+        status: "completed",
+      },
+    ],
+  });
+  const response = await worker.fetch(
+    webhook(
+      "pull_request",
+      event("synchronize", {
+        pull_request: pr(),
+        before: previous,
+        after: head,
+        workflow: "evil.yml",
+        ref: "evil",
+      }),
+    ),
+    env,
+  );
+  assert.equal(response.status, 403);
+  assert.equal(checks.get(1)?.conclusion, "cancelled");
+  assert.deepEqual(
+    calls
+      .filter((call) => call.path.endsWith("/cancel"))
+      .map((call) => call.path),
+    ["/repos/Soulike/ai-review-workflow/actions/runs/20/cancel"],
+  );
+  assert.equal(
+    calls.some((call) => call.path.endsWith("/dispatches")),
+    false,
+  );
 });
 
 test("routes exact comment commands and ignores bots, closed issues and unrelated comments", async (t) => {

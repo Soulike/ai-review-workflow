@@ -174,9 +174,60 @@ test("App engines preserve native v1.2.2 scoping, backend parity and output tran
       compiled.getIn(["jobs", "agent", "permissions", "contents"]),
       "read",
     );
+    assert.equal(authored.config.getIn(["on", "roles"]), "all");
+    const preActivation = compiled.getIn(["jobs", "pre_activation", "steps"]);
+    assert.ok(isSeq(preActivation));
+    assert.ok(
+      !preActivation.items.some(
+        (item: unknown) => isMap(item) && item.get("id") === "check_membership",
+      ),
+    );
+    assert.equal(
+      compiled.getIn(["jobs", "pre_activation", "outputs", "activated"]),
+      "true",
+    );
     const agentSteps = compiled.getIn(["jobs", "agent", "steps"]);
+    assert.ok(isSeq(agentSteps));
+    const consumerCheckout = step(
+      agentSteps,
+      "Check out the exact consumer base",
+    );
+    const workflowCheckout = step(
+      agentSteps,
+      "Check out workflow implementation",
+    );
+    assert.ok(isMap(consumerCheckout) && isMap(workflowCheckout));
+    assert.equal(
+      consumerCheckout.getIn(["with", "repository"]),
+      "${{ inputs.repo }}",
+    );
+    assert.equal(
+      consumerCheckout.getIn(["with", "ref"]),
+      "${{ inputs.base_sha }}",
+    );
+    assert.equal(consumerCheckout.getIn(["with", "path"]), undefined);
+    assert.equal(
+      consumerCheckout.getIn(["with", "token"]),
+      "${{ steps.github-mcp-app-token.outputs.token }}",
+    );
+    assert.equal(workflowCheckout.getIn(["with", "path"]), "workflow");
+    assert.equal(
+      workflowCheckout.getIn(["with", "repository"]),
+      "${{ job.workflow_repository }}",
+    );
+    assert.ok(
+      !agentSteps.items.some(
+        (item: unknown) =>
+          isMap(item) &&
+          item.get("name") === "Check out trusted root instructions",
+      ),
+    );
     const prepare = step(agentSteps, "Prepare trusted review evidence");
     assert.ok(isMap(prepare));
+    assert.equal(
+      prepare.get("run"),
+      'node workflow/scripts/prepare-review.ts --repository-root "$GITHUB_WORKSPACE" --workspace-root "$GITHUB_WORKSPACE" --consumer-workspace --skip-comment-memory',
+    );
     assert.equal(
       prepare.getIn(["env", "GITHUB_REPOSITORY"]),
       "${{ inputs.repo }}",
@@ -367,6 +418,25 @@ test("App reporter retrieves only the selected run artifact and uses a checks-sc
     command.getIn(["env", "AI_REVIEW_DETAILS_URL"]),
     "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}",
   );
+  const stage = step(report.get("steps"), "Classify selected engine failure");
+  const outcome = step(
+    report.get("steps"),
+    "Resolve consumer reporting outcome",
+  );
+  assert.ok(isMap(stage) && isMap(outcome));
+  assert.equal(stage.get("run"), "node scripts/engine-stage.ts");
+  assert.equal(stage.getIn(["env", "GH_TOKEN"]), "${{ github.token }}");
+  assert.equal(
+    outcome.getIn(["env", "AI_REVIEW_STAGE_FAILURE"]),
+    "${{ steps.stage.outputs.stage }}",
+  );
+  assert.equal(
+    command.getIn(["env", "AI_REVIEW_MODE"]),
+    "${{ steps.outcome.outputs.mode }}",
+  );
+  const steps = report.get("steps");
+  assert.ok(isSeq(steps));
+  assert.ok(steps.items.indexOf(stage) < steps.items.indexOf(outcome));
 });
 
 test("App gate accepts only a published needs-change verdict without changing legacy approval semantics", async (t) => {
@@ -388,6 +458,7 @@ test("App gate accepts only a published needs-change verdict without changing le
       env,
       encoding: "utf8",
     });
+
   assert.equal(run(["--allow-needs-change"]).status, 0);
   assert.equal(run([]).status, 1);
   assert.equal(
@@ -397,4 +468,53 @@ test("App gate accepts only a published needs-change verdict without changing le
     }).status,
     1,
   );
+});
+
+test("ordinary App and Worker Actions use version tags while compiler-owned engine locks remain pinned", async () => {
+  const expected: Record<string, string> = {
+    "actions/checkout": "v7.0.1",
+    "actions/setup-node": "v7.2.0",
+    "pnpm/action-setup": "v6.1.1",
+    "actions/create-github-app-token": "v3.5.0",
+  };
+  for (const file of ["app-review.yml", "deploy-worker.yml"]) {
+    const workflow = await readWorkflow(file);
+    const jobs = workflow.getIn(["jobs"]);
+    assert.ok(isMap(jobs));
+    for (const job of jobs.items) {
+      assert.ok(isMap(job.value));
+      const steps = job.value.get("steps");
+      if (!isSeq(steps)) continue;
+      for (const entry of steps.items) {
+        if (!isMap(entry)) continue;
+        const action = entry.get("uses");
+        if (typeof action !== "string") continue;
+        const [name, version] = action.split("@");
+        if (file === "deploy-worker.yml" && name && name in expected)
+          assert.equal(version, expected[name]);
+        if (name === "actions/create-github-app-token")
+          assert.equal(version, "v3.5.0");
+        if (
+          name === "actions/checkout" ||
+          name === "actions/setup-node" ||
+          name === "pnpm/action-setup" ||
+          name === "actions/create-github-app-token"
+        )
+          assert.ok(version && /^v[0-9]/u.test(version));
+      }
+    }
+  }
+  for (const backend of engines) {
+    const lock = await readWorkflow(`app-review-${backend}.lock.yml`);
+    const steps = lock.getIn(["jobs", "agent", "steps"]);
+    assert.ok(isSeq(steps));
+    assert.ok(
+      steps.items.some(
+        (entry) =>
+          isMap(entry) &&
+          typeof entry.get("uses") === "string" &&
+          /actions\/checkout@[0-9a-f]{40}/u.test(String(entry.get("uses"))),
+      ),
+    );
+  }
 });

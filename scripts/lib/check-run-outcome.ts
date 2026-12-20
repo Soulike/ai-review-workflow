@@ -4,7 +4,11 @@ export const CHECK_RUN_NAME = "AI Review";
 export const DEFAULT_GITHUB_API_URL = "https://api.github.com";
 
 export type CheckRunOutcome =
-  | { state: "ready"; verdict: "approved" | "needs-change" }
+  | {
+      state: "ready";
+      verdict: "approved" | "needs-change";
+      mode?: "full" | "incremental";
+    }
   | { state: "stale"; reason?: string }
   | { state: "disabled" }
   | { state: "cancelled" }
@@ -740,16 +744,8 @@ export function parseCheckRunCli(
   const mode =
     parsed.values.mode ??
     value(undefined, "AI_REVIEW_MODE") ??
-    (forced === undefined
-      ? undefined
-      : forced === "true"
-        ? "full"
-        : "incremental");
-  if (
-    mode !== undefined &&
-    forced !== undefined &&
-    (forced === "true" ? mode !== "full" : mode !== "incremental")
-  ) {
+    (forced === "true" ? "full" : undefined);
+  if (mode !== undefined && forced === "true" && mode !== "full") {
     throw new Error("Mode and force-full disagree.");
   }
   const model = parsed.values.model ?? value(undefined, "AI_REVIEW_MODEL");

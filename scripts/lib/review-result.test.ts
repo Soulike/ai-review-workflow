@@ -97,3 +97,21 @@ test("the result artifact requires a concrete structured verdict", () => {
     assert.throws(() => readReviewResult(input), /structured/u);
   }
 });
+
+test("carries an optional selected review mode without making legacy verdicts invalid", () => {
+  assert.deepEqual(
+    resultFromSafeOutputs({
+      items: [review, { ...verdict, mode: "full" }],
+      errors: [],
+    }),
+    { verdict: "approved", mode: "full" },
+  );
+  assert.deepEqual(
+    readReviewResult({ verdict: "approved", mode: "incremental" }),
+    { verdict: "approved", mode: "incremental" },
+  );
+  assert.throws(
+    () => readReviewResult({ verdict: "approved", mode: "invalid" }),
+    /mode/u,
+  );
+});

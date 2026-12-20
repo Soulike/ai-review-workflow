@@ -53,7 +53,7 @@ async function cancel(
   token: string,
   shas: string[],
   env: Env,
-): Promise<void> {
+): Promise<number[]> {
   const ids = new Set<number>();
   for (const sha of new Set(shas)) {
     for (const run of await api.checkRuns(repo, token, sha)) {
@@ -75,6 +75,7 @@ async function cancel(
       );
     }
   }
+  return [...ids];
 }
 
 async function startReview(
@@ -83,7 +84,12 @@ async function startReview(
   token: string,
   pr: PullRequest,
   forceFull: boolean,
+  env: Env,
+  alreadyCancelled = false,
 ): Promise<Response> {
+  if (!alreadyCancelled) {
+    await cancelActions(api, await cancel(api, repo, token, [pr.head], env));
+  }
   const check = await api.createCheck(repo, token, pr.head);
   try {
     const centralToken = await api.centralToken();
@@ -111,6 +117,11 @@ async function startReview(
     return response(502, "AI review dispatch failed; Check Run marked failure");
   }
   return response(200, "Review dispatched");
+}
+
+async function cancelActions(api: GitHub, checks: number[]): Promise<void> {
+  if (checks.length > 0)
+    await api.cancelDispatches(await api.centralToken(), checks);
 }
 
 async function handle(
@@ -171,18 +182,18 @@ async function handle(
     return response(400, "Invalid webhook sender or installation");
   const token = await api.consumerToken(installationId, repo);
   const permission = await api.permission(repo, token, triggeringActor);
-  if (
-    permission !== "admin" &&
-    permission !== "maintain" &&
-    permission !== "write"
-  )
-    return response(403, "Collaborator permission required");
+  const authorized =
+    permission === "admin" ||
+    permission === "maintain" ||
+    permission === "write";
 
   if (name === "pull_request") {
     const pr = pullRequest(payload.pull_request, "open");
     if (!pr) return response(400, "Invalid pull request");
     if (pr.state !== "open" || pr.merged) return response(200, "Ignored");
-    if (action === "synchronize" || action === "converted_to_draft") {
+    const reconcile =
+      action === "synchronize" || action === "converted_to_draft" || pr.draft;
+    if (reconcile) {
       const shas = [pr.head];
       if (
         typeof payload.before === "string" &&
@@ -196,15 +207,19 @@ async function handle(
         payload.after !== "0".repeat(40)
       )
         shas.push(payload.after);
-      await cancel(api, repo, token, shas, env);
+      const cancelled = await cancel(api, repo, token, shas, env);
+      await cancelActions(api, cancelled);
     }
     if (pr.draft || action === "converted_to_draft") {
       await api.createCheck(repo, token, pr.head, true);
+      if (!authorized) return response(403, "Collaborator permission required");
       return response(200, "Draft review skipped");
     }
-    return await startReview(api, repo, token, pr, false);
+    if (!authorized) return response(403, "Collaborator permission required");
+    return await startReview(api, repo, token, pr, false, env, reconcile);
   }
 
+  if (!authorized) return response(403, "Collaborator permission required");
   if (name === "issue_comment") {
     const number = pullRequestNumber(payload.issue);
     if (number === undefined)
@@ -221,6 +236,7 @@ async function handle(
       record(comment) &&
         typeof comment.body === "string" &&
         comment.body.trim() === "/review full",
+      env,
     );
   }
 
@@ -240,7 +256,7 @@ async function handle(
   for (const number of new Set(candidates)) {
     const pr = await api.pullRequest(repo, token, number);
     if (pr && pr.state === "open" && !pr.draft && !pr.merged)
-      return await startReview(api, repo, token, pr, false);
+      return await startReview(api, repo, token, pr, false, env);
   }
   return response(200, "Ignored");
 }

@@ -33,6 +33,8 @@ try {
       "comment-memory-dir": { type: "string" },
       "trusted-bot-login": { type: "string" },
       "force-full": { type: "boolean" },
+      "consumer-workspace": { type: "boolean" },
+      "skip-comment-memory": { type: "boolean" },
     },
   });
   const repositoryRoot = values["repository-root"];
@@ -68,6 +70,9 @@ try {
     },
     {
       forceFull,
+      ...(values["skip-comment-memory"] === true
+        ? { skipCommentMemory: true }
+        : {}),
       consumerChecklists: {
         checklistsPath: process.env.AI_REVIEW_CHECKLISTS_PATH,
         stagingChecklistsDir:
@@ -82,6 +87,9 @@ try {
         ),
         hookScriptPath: DEFAULT_HOOK_SCRIPT_PATH,
         ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
+        ...(values["consumer-workspace"] === true
+          ? { consumerWorkspace: true }
+          : {}),
       },
     },
   );

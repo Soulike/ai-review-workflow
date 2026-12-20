@@ -1,10 +1,40 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
-import { checkRunOutcome, reportCheckRun } from "./check-run-outcome.ts";
+import {
+  checkRunOutcome,
+  parseCheckRunCli,
+  reportCheckRun,
+} from "./check-run-outcome.ts";
 
 const detailsUrl =
   "https://github.com/Soulike/ai-review-workflow/actions/runs/123";
+
+test("only explicit full forcing derives mode; explicit full remains valid when forcing is false", () => {
+  const input = {
+    AI_REVIEW_REPOSITORY: "octo/repo",
+    AI_REVIEW_CHECK_RUN_ID: "1",
+    AI_REVIEW_TOKEN: "token",
+    AI_REVIEW_DETAILS_URL: detailsUrl,
+    AI_REVIEW_STATE: "ready",
+    AI_REVIEW_VERDICT: "approved",
+  };
+  const parse = (env: NodeJS.ProcessEnv) => {
+    const options = parseCheckRunCli([], env);
+    assert.ok(options !== "help");
+    return options.context?.mode;
+  };
+  assert.equal(parse({ ...input, AI_REVIEW_FORCE_FULL: "false" }), undefined);
+  assert.equal(parse({ ...input, AI_REVIEW_FORCE_FULL: "true" }), "full");
+  assert.equal(
+    parse({ ...input, AI_REVIEW_FORCE_FULL: "false", AI_REVIEW_MODE: "full" }),
+    "full",
+  );
+  assert.equal(
+    parse({ ...input, AI_REVIEW_MODE: "incremental" }),
+    "incremental",
+  );
+});
 
 test("keeps safe multiline YAML diagnostics and the exact field in the user-facing failure", () => {
   const update = checkRunOutcome(

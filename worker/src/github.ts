@@ -448,4 +448,52 @@ export class GitHub {
       },
     );
   }
+
+  async cancelDispatches(token: string, checks: number[]): Promise<void> {
+    if (checks.length === 0) return;
+    const expected = new Set(checks.map((id) => `(${id})`));
+    const cancelled = new Set<number>();
+    for (const status of [
+      "queued",
+      "in_progress",
+      "waiting",
+      "pending",
+      "requested",
+    ]) {
+      for (let page = 1; ; page++) {
+        const data = await this.request(
+          `/repos/${CENTRAL_OWNER}/${CENTRAL_REPOSITORY}/actions/workflows/${CENTRAL_WORKFLOW}/runs?event=workflow_dispatch&status=${status}&per_page=100&page=${page}`,
+          token,
+        );
+        if (!record(data) || !Array.isArray(data.workflow_runs))
+          throw new Error("GitHub returned invalid workflow runs");
+        for (const run of data.workflow_runs) {
+          if (!record(run)) continue;
+          const id = number(run.id);
+          const title = text(run.display_title);
+          if (
+            id === undefined ||
+            title === undefined ||
+            run.status !== status ||
+            cancelled.has(id) ||
+            !title.startsWith("AI Review ") ||
+            ![...expected].some((suffix) => title.endsWith(suffix))
+          )
+            continue;
+          try {
+            await this.request(
+              `/repos/${CENTRAL_OWNER}/${CENTRAL_REPOSITORY}/actions/runs/${id}/cancel`,
+              token,
+              "POST",
+            );
+          } catch (error: unknown) {
+            if (!(error instanceof GitHubError && error.status === 409))
+              throw error;
+          }
+          cancelled.add(id);
+        }
+        if (data.workflow_runs.length < 100) break;
+      }
+    }
+  }
 }
