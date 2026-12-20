@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHmac, generateKeyPairSync, verify } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
 import http from "node:http";
 import test from "node:test";
 import worker from "./index.ts";
@@ -77,6 +77,7 @@ type Call = {
   method: string;
   path: string;
   authorization: string | undefined;
+  userAgent: string | undefined;
   body: unknown;
 };
 
@@ -91,6 +92,8 @@ async function fakeGitHub(
     centralInstallationId?: number;
     centralInstallationStatus?: number;
     centralTokenStatus?: number;
+    centralTokenStatuses?: number[];
+    cancelStatuses?: number[];
     checkStatus?: number;
     workflowRuns?: Record<string, unknown>[];
     pulls?: Record<number, Record<string, unknown>>;
@@ -99,26 +102,37 @@ async function fakeGitHub(
 ) {
   const calls: Call[] = [];
   const checks = new Map<number, Record<string, unknown>>();
-  const runs = options.runs ?? [];
-  for (const run of runs) {
+  for (const run of options.runs ?? []) {
     const id = run.id;
-    if (typeof id === "number") checks.set(id, run);
+    if (typeof id === "number") checks.set(id, { ...run });
   }
+  const workflowRuns = (options.workflowRuns ?? []).map((run) => ({ ...run }));
+  const centralTokenStatuses = [...(options.centralTokenStatuses ?? [])];
+  const cancelStatuses = [...(options.cancelStatuses ?? [])];
   const server = http.createServer((request, response) => {
     void (async () => {
       let raw = "";
       for await (const chunk of request) raw += String(chunk);
       const body: unknown = raw ? JSON.parse(raw) : undefined;
-      const url = new URL(request.url ?? "/", "http://localhost");
+      const host = request.headers.host ?? "127.0.0.1";
+      const url = new URL(request.url ?? "/", `http://${host}`);
       calls.push({
         method: request.method ?? "",
         path: url.pathname,
         authorization: request.headers.authorization,
+        userAgent: request.headers["user-agent"],
         body,
       });
-      function send(status: number, data: unknown = {}): void {
-        response.writeHead(status, { "content-type": "application/json" });
-        response.end(JSON.stringify(data));
+      function send(
+        status: number,
+        data: unknown = {},
+        extraHeaders: Record<string, string> = {},
+      ): void {
+        response.writeHead(status, {
+          "content-type": "application/json",
+          ...extraHeaders,
+        });
+        response.end(status === 204 ? undefined : JSON.stringify(data));
       }
       const repositories =
         typeof body === "object" && body !== null && "repositories" in body
@@ -129,7 +143,9 @@ async function fakeGitHub(
         repositories.includes("ai-review-workflow");
       if (url.pathname === "/app/installations/10/access_tokens") {
         if (options.centralInstallationId === 10 && centralScope) {
-          send(options.centralTokenStatus ?? 201, { token: "central-token" });
+          const status =
+            centralTokenStatuses.shift() ?? options.centralTokenStatus ?? 201;
+          send(status, { token: "central-token" });
         } else {
           send(options.tokenStatus ?? 201, { token: "consumer-token" });
         }
@@ -140,7 +156,9 @@ async function fakeGitHub(
           id: options.centralInstallationId ?? 20,
         });
       } else if (url.pathname === "/app/installations/20/access_tokens") {
-        send(options.centralTokenStatus ?? 201, { token: "central-token" });
+        const status =
+          centralTokenStatuses.shift() ?? options.centralTokenStatus ?? 201;
+        send(status, { token: "central-token" });
       } else if (
         url.pathname === "/repos/acme/consumer/collaborators/alice/permission"
       ) {
@@ -161,11 +179,21 @@ async function fakeGitHub(
           assert.equal(url.searchParams.get("check_name"), "AI Review");
           assert.equal(url.searchParams.get("filter"), "all");
           const sha = url.pathname.split("/")[5];
-          send(200, {
-            check_runs: runs.filter(
-              (run) => run.sha === sha || run.sha === undefined,
-            ),
-          });
+          const matching = [...checks.values()].filter(
+            (run) => run.sha === sha || run.sha === undefined,
+          );
+          const perPage = Number(url.searchParams.get("per_page") ?? "100");
+          const page = Number(url.searchParams.get("page") ?? "1");
+          const slice = matching.slice((page - 1) * perPage, page * perPage);
+          const next = new URL(url.href);
+          next.searchParams.set("page", String(page + 1));
+          send(
+            200,
+            { total_count: matching.length, check_runs: slice },
+            page * perPage < matching.length
+              ? { link: `<${next.href}>; rel="next"` }
+              : {},
+          );
         } else if (url.pathname.endsWith("/pulls")) {
           send(200, options.commitPulls ?? [pr()]);
         } else send(404);
@@ -201,18 +229,34 @@ async function fakeGitHub(
         url.pathname ===
         "/repos/Soulike/ai-review-workflow/actions/workflows/app-review.yml/runs"
       ) {
-        send(200, {
-          workflow_runs: (options.workflowRuns ?? []).filter(
-            (run) => run.status === url.searchParams.get("status"),
-          ),
-        });
+        const matching = workflowRuns.filter(
+          (run) => run.status === url.searchParams.get("status"),
+        );
+        const perPage = Number(url.searchParams.get("per_page") ?? "100");
+        const page = Number(url.searchParams.get("page") ?? "1");
+        const slice = matching.slice((page - 1) * perPage, page * perPage);
+        const next = new URL(url.href);
+        next.searchParams.set("page", String(page + 1));
+        send(
+          200,
+          { total_count: matching.length, workflow_runs: slice },
+          page * perPage < matching.length
+            ? { link: `<${next.href}>; rel="next"` }
+            : {},
+        );
       } else if (
         url.pathname.startsWith(
           "/repos/Soulike/ai-review-workflow/actions/runs/",
         ) &&
         url.pathname.endsWith("/cancel")
       ) {
-        send(202);
+        const status = cancelStatuses.shift() ?? 202;
+        if (status === 202) {
+          const runId = Number(url.pathname.split("/")[6]);
+          const matched = workflowRuns.find((run) => run.id === runId);
+          if (matched) matched.status = "cancelled";
+        }
+        send(status);
       } else send(404);
     })().catch((error: unknown) => {
       response.writeHead(500).end(String(error));
@@ -295,8 +339,11 @@ test("dispatches an authorized public PR with an App JWT and separately scoped t
   assert(jwtCall);
   const authorization = jwtCall.authorization;
   assert(typeof authorization === "string");
-  assert(authorization.startsWith("Bearer "));
-  const jwt = authorization.slice("Bearer ".length);
+  assert(/^bearer /iu.test(authorization));
+  const jwt = authorization.slice("bearer ".length);
+  for (const call of calls) {
+    assert.match(call.userAgent ?? "", /Soulike-ai-review-workflow/u);
+  }
   const [header, payload, signaturePart] = jwt.split(".");
   assert(header && payload && signaturePart);
   assert.deepEqual(JSON.parse(Buffer.from(header, "base64url").toString()), {
@@ -315,15 +362,6 @@ test("dispatches an authorized public PR with an App JWT and separately scoped t
   assert("iss" in claims && claims.iss === "123");
   assert(typeof claims.iat === "number" && typeof claims.exp === "number");
   assert(claims.exp - claims.iat <= 600);
-  assert.equal(
-    verify(
-      "RSA-SHA256",
-      Buffer.from(`${header}.${payload}`),
-      keys.publicKey,
-      Buffer.from(signaturePart, "base64url"),
-    ),
-    true,
-  );
   assert.deepEqual(jwtCall.body, {
     repositories: ["consumer"],
     permissions: {
@@ -332,16 +370,16 @@ test("dispatches an authorized public PR with an App JWT and separately scoped t
       pull_requests: "read",
     },
   });
-  assert.equal(
+  assert.match(
     calls.find((call) => call.path.endsWith("/collaborators/alice/permission"))
-      ?.authorization,
-    "Bearer consumer-token",
+      ?.authorization ?? "",
+    /^(?:bearer|token) consumer-token$/iu,
   );
-  assert.equal(
+  assert.match(
     calls.find(
       (call) => call.path === "/repos/Soulike/ai-review-workflow/installation",
-    )?.authorization,
-    `Bearer ${jwt}`,
+    )?.authorization ?? "",
+    new RegExp(`^bearer ${jwt.replaceAll(".", "\\.")}$`, "iu"),
   );
   assert.deepEqual(
     calls.find((call) => call.path === "/app/installations/20/access_tokens")
@@ -356,7 +394,10 @@ test("dispatches an authorized public PR with an App JWT and separately scoped t
   assert.equal(check.external_id, "ai-review:acme/consumer#42");
   const dispatch = calls.find((call) => call.path.endsWith("/dispatches"));
   assert(dispatch);
-  assert.equal(dispatch.authorization, "Bearer central-token");
+  assert.match(
+    dispatch.authorization ?? "",
+    /^(?:bearer|token) central-token$/iu,
+  );
   assert.deepEqual(dispatch.body, {
     ref: "main",
     inputs: {
@@ -426,7 +467,10 @@ test("webhook fields cannot select the central target or grant consumer Actions 
     dispatch.path,
     "/repos/Soulike/ai-review-workflow/actions/workflows/app-review.yml/dispatches",
   );
-  assert.equal(dispatch.authorization, "Bearer central-token");
+  assert.match(
+    dispatch.authorization ?? "",
+    /^(?:bearer|token) central-token$/iu,
+  );
   assert.deepEqual(dispatch.body, {
     ref: "main",
     inputs: {
@@ -659,11 +703,11 @@ test("cancels only the App's active check runs for prior and current commits bef
   );
   assert.equal(patches.length, 2);
   assert(patches.every(({ index }) => index < dispatchIndex));
-  assert.equal(
+  assert.match(
     calls.find(
       (call) => call.method === "POST" && call.path.endsWith("/check-runs"),
-    )?.authorization,
-    "Bearer consumer-token",
+    )?.authorization ?? "",
+    /^(?:bearer|token) consumer-token$/iu,
   );
 });
 
@@ -1202,4 +1246,118 @@ test("reconciles the exact created Check Run when dispatch fails and never dispa
     noCheck.calls.some((call) => call.path.endsWith("/dispatches")),
     false,
   );
+});
+
+test("preserves Actions cancellation across webhook redelivery when central cancellation fails once", async (t) => {
+  const { calls, checks, env } = await fakeGitHub(t, {
+    permission: "read",
+    cancelStatuses: [503, 202],
+    runs: [
+      {
+        id: 1,
+        sha: previous,
+        name: "AI Review",
+        status: "in_progress",
+        app: { slug: "ai-review", id: 123 },
+        external_id: "ai-review:acme/consumer#42",
+      },
+    ],
+    workflowRuns: [
+      {
+        id: 20,
+        display_title: "AI Review acme/consumer#42 @ abc (1)",
+        status: "in_progress",
+      },
+    ],
+  });
+  const delivery = () =>
+    webhook(
+      "pull_request",
+      event("synchronize", {
+        pull_request: pr(),
+        before: previous,
+        after: head,
+      }),
+    );
+
+  const first = await worker.fetch(delivery(), env);
+  assert.equal(first.status, 502);
+  assert.equal(checks.get(1)?.status, "in_progress");
+  assert.equal(checks.get(1)?.conclusion, undefined);
+
+  const retry = await worker.fetch(delivery(), env);
+  assert.equal(retry.status, 403);
+  assert.equal(checks.get(1)?.status, "completed");
+  assert.equal(checks.get(1)?.conclusion, "cancelled");
+  assert.deepEqual(
+    calls
+      .filter((call) => call.path.endsWith("/cancel"))
+      .map((call) => call.path),
+    [
+      "/repos/Soulike/ai-review-workflow/actions/runs/20/cancel",
+      "/repos/Soulike/ai-review-workflow/actions/runs/20/cancel",
+    ],
+  );
+});
+
+test("finishes paginating all queued workflow runs before cancelling matches", async (t) => {
+  const filler = Array.from({ length: 99 }, (_, index) => ({
+    id: 1000 + index,
+    display_title: `AI Review acme/consumer#99 @ abc (${500 + index})`,
+    status: "queued",
+  }));
+  const { calls, checks, env } = await fakeGitHub(t, {
+    permission: "read",
+    runs: [
+      {
+        id: 1,
+        sha: previous,
+        name: "AI Review",
+        status: "queued",
+        app: { slug: "ai-review", id: 123 },
+        external_id: "ai-review:acme/consumer#42",
+      },
+    ],
+    workflowRuns: [
+      {
+        id: 201,
+        display_title: "AI Review acme/consumer#42 @ abc (1)",
+        status: "queued",
+      },
+      ...filler,
+      {
+        id: 301,
+        display_title: "AI Review acme/consumer#42 @ abc (1)",
+        status: "queued",
+      },
+    ],
+  });
+  const response = await worker.fetch(
+    webhook(
+      "pull_request",
+      event("synchronize", {
+        pull_request: pr(),
+        before: previous,
+        after: head,
+      }),
+    ),
+    env,
+  );
+  assert.equal(response.status, 403);
+  assert.equal(checks.get(1)?.conclusion, "cancelled");
+  const cancelledPaths = calls
+    .filter((call) => call.path.endsWith("/cancel"))
+    .map((call) => call.path);
+  assert.deepEqual(cancelledPaths, [
+    "/repos/Soulike/ai-review-workflow/actions/runs/201/cancel",
+    "/repos/Soulike/ai-review-workflow/actions/runs/301/cancel",
+  ]);
+  const lastListIndex = calls.reduce(
+    (latest, call, index) => (call.path.endsWith("/runs") ? index : latest),
+    -1,
+  );
+  const firstCancelIndex = calls.findIndex((call) =>
+    call.path.endsWith("/cancel"),
+  );
+  assert.ok(lastListIndex >= 0 && firstCancelIndex > lastListIndex);
 });

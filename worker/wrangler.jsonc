@@ -2,5 +2,6 @@
   "name": "ai-review-webhook",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["fetch_redirect_error"],
   "keep_vars": true,
 }

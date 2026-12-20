@@ -1,3 +1,4 @@
+import { verify } from "@octokit/webhooks-methods";
 import {
   GitHub,
   GitHubError,
@@ -48,7 +49,7 @@ function pullCandidates(value: unknown): number[] {
     .filter((entry): entry is number => entry !== undefined);
 }
 
-async function cancel(
+async function cancellableCheckIds(
   api: GitHub,
   repo: Repository,
   token: string,
@@ -80,17 +81,35 @@ async function cancel(
         if (candidates.length !== 1 || candidates[0] !== pr) continue;
       }
       ids.add(run.id);
-      await api.updateCheck(
-        repo,
-        token,
-        run.id,
-        "cancelled",
-        "Superseded AI review",
-        "A newer pull-request event superseded this review. Wait for the latest commit's AI Review Check Run, or mark the pull request ready for review.",
-      );
     }
   }
   return [...ids];
+}
+
+async function cancelSuperseded(
+  api: GitHub,
+  repo: Repository,
+  token: string,
+  shas: string[],
+  env: Env,
+  pr: number,
+): Promise<void> {
+  const ids = await cancellableCheckIds(api, repo, token, shas, env, pr);
+  if (ids.length === 0) return;
+  // Cancel central Actions runs before marking Check Runs completed so a
+  // transient central-token or Actions cancellation failure stays discoverable
+  // on webhook redelivery.
+  await api.cancelDispatches(await api.centralToken(), ids);
+  for (const id of ids) {
+    await api.updateCheck(
+      repo,
+      token,
+      id,
+      "cancelled",
+      "Superseded AI review",
+      "A newer pull-request event superseded this review. Wait for the latest commit's AI Review Check Run, or mark the pull request ready for review.",
+    );
+  }
 }
 
 async function startReview(
@@ -103,10 +122,7 @@ async function startReview(
   alreadyCancelled = false,
 ): Promise<Response> {
   if (!alreadyCancelled) {
-    await cancelActions(
-      api,
-      await cancel(api, repo, token, [pr.head], env, pr.number),
-    );
+    await cancelSuperseded(api, repo, token, [pr.head], env, pr.number);
   }
   const check = await api.createCheck(repo, token, pr);
   try {
@@ -135,11 +151,6 @@ async function startReview(
     return response(502, "AI review dispatch failed; Check Run marked failure");
   }
   return response(200, "Review dispatched");
-}
-
-async function cancelActions(api: GitHub, checks: number[]): Promise<void> {
-  if (checks.length > 0)
-    await api.cancelDispatches(await api.centralToken(), checks);
 }
 
 async function handle(
@@ -225,8 +236,7 @@ async function handle(
         payload.after !== "0".repeat(40)
       )
         shas.push(payload.after);
-      const cancelled = await cancel(api, repo, token, shas, env, pr.number);
-      await cancelActions(api, cancelled);
+      await cancelSuperseded(api, repo, token, shas, env, pr.number);
     }
     if (pr.draft || action === "converted_to_draft") {
       await api.createCheck(repo, token, pr, true);
@@ -294,35 +304,23 @@ async function handle(
   return response(200, "Ignored");
 }
 
-function hexBytes(value: string): Uint8Array<ArrayBuffer> | undefined {
-  if (value.length !== 64 || !/^[0-9a-f]+$/i.test(value)) return undefined;
-  const bytes = new Uint8Array(32);
-  for (let index = 0; index < bytes.length; index++) {
-    bytes[index] = Number.parseInt(value.slice(index * 2, index * 2 + 2), 16);
-  }
-  return bytes;
-}
-
 async function verifiedBody(
   request: Request,
   secret: string,
 ): Promise<string | undefined> {
   const signature = request.headers.get("x-hub-signature-256");
-  if (!secret || !signature?.startsWith("sha256=")) return undefined;
-  const expected = hexBytes(signature.slice("sha256=".length));
-  if (!expected) return undefined;
-  const body = new Uint8Array(await request.arrayBuffer());
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["verify"],
-  );
-  if (!(await crypto.subtle.verify("HMAC", key, expected, body)))
+  if (!secret || !signature || !/^sha256=[0-9a-f]{64}$/iu.test(signature))
     return undefined;
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  let body: string;
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(body);
+    body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+  if (!body) return undefined;
+  try {
+    return (await verify(secret, body, signature)) ? body : undefined;
   } catch {
     return undefined;
   }

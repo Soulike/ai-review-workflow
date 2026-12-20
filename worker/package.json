@@ -18,5 +18,10 @@
     "prettier": "^3.9.6",
     "typescript": "~6.0.3",
     "wrangler": "^4.176.0"
+  },
+  "dependencies": {
+    "@octokit/rest": "^22.0.1",
+    "@octokit/webhooks-methods": "^6.0.0",
+    "jose": "^6.3.1"
   }
 }

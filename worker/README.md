@@ -1,8 +1,10 @@
 # Webhook Worker
 
 This isolated pnpm package implements the public **consumer repository**
-webhook boundary. It uses WebCrypto and the GitHub REST API; no Worker runtime
-dependency is installed in the root package's production dependencies.
+webhook boundary. It uses `@octokit/webhooks-methods` for webhook HMAC-SHA256
+verification, `node:crypto` + `jose` for RS256 GitHub App JWTs, and
+`@octokit/rest` for GitHub REST operations; no Worker runtime dependency is
+installed in the root package's production dependencies.
 
 ## Interface
 
@@ -49,8 +51,10 @@ lint, formatting, and tests. The same command runs in pull-request CI and in
 the deployment workflow before publishing. To run a single check, use
 `pnpm --dir worker run typecheck`, `pnpm --dir worker run lint`,
 `pnpm --dir worker run format:check`, or `pnpm --dir worker run test`.
-`pnpm --dir worker run build` uses Wrangler's dry run. Tests start ephemeral
-local GitHub HTTP servers and do not call Cloudflare.
+`pnpm --dir worker run build` uses Wrangler's dry run. Tests exercise both the
+exported `fetch` handler and the real `workerd` runtime via Wrangler's
+`createTestHarness()` against ephemeral local GitHub HTTP servers without
+calling Cloudflare.
 
 ## Deployment
 
