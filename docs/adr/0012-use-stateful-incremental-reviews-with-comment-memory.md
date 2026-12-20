@@ -1,6 +1,13 @@
 # Use stateful incremental reviews with comment memory
 
 > **Partially updated by
+> [ADR 0014](0014-deliver-reviews-via-private-github-app-with-centralized-gh-aw-execution.md):**
+> App-dispatched runs reuse cross-repo `comment-memory` (`ai-review-state`)
+> while authenticating the App's `<app-slug>[bot]` comment origin instead of
+> `github-actions[bot]` and adding explicit `/review full` manual full-review
+> triggers alongside `/review` and native Check Run `Re-run`.
+
+> **Partially updated by
 > [ADR 0013](0013-adopt-knowledge-base-pull-request-review-skill.md):** Full
 > review code diffs now compare three-dot `merge-base(base, head)..head` rather
 > than two-dot `base..head`, and incremental verification methodology is

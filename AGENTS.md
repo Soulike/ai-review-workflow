@@ -23,6 +23,26 @@ Skill asks to classify an issue or change its triage state.
 Read the [domain-document instructions](docs/agents/domain.md) before exploring,
 designing, or implementing a change.
 
+## Private GitHub App and Worker
+
+- [ADR 0014](docs/adr/0014-deliver-reviews-via-private-github-app-with-centralized-gh-aw-execution.md)
+  owns the App delivery model; [consumer setup](docs/consumer-setup.md#private-github-app)
+  and [App dispatch](docs/app-dispatch.md) own onboarding, base-pinned
+  **repository review configuration**, and the fixed `AI Review` **review gate**.
+  Preserve the coexisting legacy workflow sources, locks, and shared core/prompt.
+- [Worker operations](worker/README.md) and
+  [contributor guidance](CONTRIBUTING.md#private-app-and-worker-boundaries) own
+  deployment and testing seams. The Worker dispatches only
+  `Soulike/ai-review-workflow`, ref `main`, file `app-review.yml`; global App
+  `Actions: write` is required, but only the central token requests it.
+  Consumer tokens never request Actions write or Contents write; the App never
+  holds `contents: write`.
+- The [provisioning wizard](scripts/setup-app.ts) is human-only: validate with
+  `pnpm typecheck` and its focused Node tests, not interactive provisioning.
+  It reuses `cf` account discovery when available and pinned Worker Wrangler
+  for deployments, variables, and secrets. `pnpm worker:check` covers the
+  isolated Worker; `pnpm check` covers the full repository.
+
 ## Review checklists and subagent guardrails
 
 - **Locations and validation:** Core review methodology and built-in **review

@@ -1,7 +1,8 @@
 # Contributing
 
-This guide covers changing and validating the shared workflow. To use it in
-another repository, follow the [consumer setup guide](docs/consumer-setup.md).
+This guide covers changing and validating the Private GitHub App, its Worker,
+and the coexisting legacy reusable workflow. To use it in another repository,
+follow the [consumer setup guide](docs/consumer-setup.md).
 
 ## Before you start
 
@@ -48,28 +49,71 @@ not a developer machine.
 
 ## Find the code to change
 
-This repository ships a reusable workflow, not a published JavaScript library.
+This repository ships GitHub Actions workflows and an isolated Worker package,
+not a published JavaScript library.
 
 ```text
 .github/workflows/
   ai-review.yml                    Public reusable interface, MCP routing, and final Engine gate
+  app-review.yml                   Central workflow_dispatch orchestration and Check Run reporting
+  app-review-deepseek-web.md       App DeepSeek source; .lock.yml is compiler-owned
+  app-review-tavily.md             App Tavily source; .lock.yml is compiler-owned
+  deploy-worker.yml                main-only automated Worker deployment after successful checks
   review-deepseek-web-mcp.md       DeepSeek Web MCP engine source
   review-deepseek-web-mcp.lock.yml Compiled DeepSeek Web MCP workflow; do not edit by hand
   review-tavily-mcp.md             Tavily MCP engine source
   review-tavily-mcp.lock.yml       Compiled Tavily MCP workflow; do not edit by hand
-  shared/                          Shared gh-aw core config and review prompt imported by both engines
+  shared/                          Legacy and App core config/review prompts; legacy files are preserved
   review-pr.yml                    This repository's caller of the public interface
   ci.yml                           Candidate-code validation
   review.test.ts                   Executable workflow gate, consistency, and installer/launcher tests
 scripts/                           Commands launched by workflows or package.json
+  setup-app.ts                     Maintained, human-only provisioning wizard
+  prepare-dispatch.ts              Checks live PR state and resolves base-only App configuration and search backend
   prepare-review.ts                Verifies base/head/merge-base and comment-memory origin, stages prompt, diff summary, optional consumer checklists, and hook
   subagent-guard-hook.ts           Executable Copilot CLI preToolUse guardrail hook for subagents
   lib/                             Internal modules imported by those commands (including agent-guardrails.ts,
                                    checklists.ts, comment-memory.ts, and subagent-guard.ts)
+worker/                            Isolated Cloudflare webhook package; no root production dependencies
+config/review-defaults.json        Central App model and reasoning effort defaults
 docs/                              Consumer setup guides, repository conventions, and decisions
 package.json                       Shared local/CI command entrypoints
 pnpm-workspace.yaml                Workspace boundary isolating workflow runtime installs from consumers
 ```
+
+### Private App and Worker boundaries
+
+- The [App dispatch interface](docs/app-dispatch.md) owns base-pinned
+  **repository review configuration** validation and search selection; the
+  [upstream defaults](config/review-defaults.json) own `model` and
+  `reasoning_effort` (`gpt-6.1-sol` / `xhigh` initially). Updating them does
+  not require recompiling gh-aw. Unknown configuration keys or invalid values
+  fail closed before inference.
+- The outer App workflow invokes compiled App engines alongside the legacy
+  reusable workflow; the App and legacy shared prompts/cores have distinct
+  owners. Preserve the legacy workflow sources, locks, and shared core/prompt
+  when changing the App. The App's final `AI Review` Check Run is distinct
+  from the legacy caller job.
+- The [Worker](worker/README.md) owns signature verification, public-only
+  visibility, collaborator permission, supersession cancellation, and dispatch
+  to fixed `Soulike/ai-review-workflow`, ref `main`, file `app-review.yml`.
+  Global App `Actions: write` is required for dispatch; only the fixed central
+  token requests `actions: write`. Consumer tokens never request Actions write
+  or Contents write; the App never has `contents: write`.
+- The [provisioning wizard](scripts/setup-app.ts) is repeatable and human-only.
+  Run it with `pnpm setup:app`. It uses `cf` for optional account discovery
+  from an existing login and pinned Worker Wrangler for deployments, public
+  variables, and secrets. Non-interactive invocations print URLs without
+  launching a browser. Do not execute the interactive setup in tests or CI;
+  validate with `pnpm typecheck` and `node --test scripts/setup-app.test.ts`,
+  which injects a fake host and never calls GitHub or Cloudflare.
+- Worker build/deploy dependencies belong only in `worker/`. Root
+  `pnpm worker:check` runs Worker typecheck, lint, formatting, and tests;
+  `pnpm --dir worker run build` is a Wrangler dry run. The deployment workflow
+  runs those checks before deploying on `main` (or manual dispatch on `main`);
+  it does not expose Cloudflare credentials to pull requests. `keep_vars: true`
+  in [Wrangler configuration](worker/wrangler.jsonc) preserves the two public
+  dashboard variables across automated deployments.
 
 Keep executable entrypoints at the top of `scripts/` and the modules they import
 in `scripts/lib/`. Entrypoints connect a task to command-line arguments,
@@ -79,6 +123,65 @@ staging, hook policy evaluation, and structured results.
 Both support the review runtime and development tooling; internal modules may
 also perform I/O.
 
+### App Check Run reporter
+
+The App workflow updates an existing consumer `AI Review` Check Run with
+[`scripts/report-check-run.ts`](scripts/report-check-run.ts). It does not create
+checks or change their names. The command runs directly with Node and needs no
+dependency install. To see its public interface:
+
+```sh
+node scripts/report-check-run.ts --help
+node scripts/report-check-run.ts \
+  --repo octo/repo --check-run-id 456 \
+  --state ready --verdict approved --mode incremental --model gpt-6.1-sol \
+  --details-url https://github.com/Soulike/ai-review-workflow/actions/runs/123
+```
+
+Provide a consumer-repository-scoped installation token through `AI_REVIEW_TOKEN`
+(preferred), `AI_REVIEW_INSTALLATION_TOKEN`, or `GITHUB_TOKEN` when explicitly
+set to that installation token. `--token` is also accepted; prefer the
+environment to avoid exposing credentials in command arguments. The reporter
+uses `checks: write` and never retries automatically. `GITHUB_API_URL` can point
+to a local fake GitHub API; plain HTTP is allowed only on loopback.
+
+Flags are documented in `--help`; every value also has an environment
+equivalent. The required inputs are `--repo` (`AI_REVIEW_REPOSITORY` or
+`AI_REVIEW_REPO`), `--check-run-id` (`AI_REVIEW_CHECK_RUN_ID`), `--state`
+(`AI_REVIEW_STATE`), and `--details-url` (`AI_REVIEW_DETAILS_URL` or
+`GITHUB_RUN_URL`). Without an explicit details URL, the public Actions URL can
+be derived from `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY`, and `GITHUB_RUN_ID`.
+Use `--verdict` (`AI_REVIEW_VERDICT`) for `ready`: `approved` is `success` and
+`needs-change` is `failure`. `disabled` is `skipped`; `cancelled` is
+`cancelled`; `stale` is `skipped` unless `--stale-reason draft` identifies a
+draft, which is `cancelled`. `--stale-reason` (`AI_REVIEW_STALE_REASON`)
+accepts `draft`, `closed`, `merged`, and `head-mismatch`.
+
+For `error`, forward `--error-code` (`AI_REVIEW_ERROR_CODE`) and `--error`
+(`AI_REVIEW_ERROR`, the `prepare-dispatch` `error` output). The supported codes
+are `invalid-config`, `engine`, `threat-detection`, `comment-memory`,
+`publication`, `dispatch`, `missing-search-secret`, `github-api-error`, and
+`invalid-input`. `invalid-config` also requires `--error-field`
+(`AI_REVIEW_ERROR_FIELD`) or a safe diagnostic; forward the field when known.
+The reporter preserves safe configuration diagnostics and emits fixed
+uncertainty and recovery for stage failures instead of echoing unverified
+causes. `--mode` (`AI_REVIEW_MODE`) is `incremental` or `full`; the App
+forwards the completed review's selected mode. `--force-full`
+(`AI_REVIEW_FORCE_FULL`) implies `full` only when true; false leaves an
+unavailable mode unknown. `--model`
+(`AI_REVIEW_MODEL`) is optional when unavailable. Missing context is explicitly
+marked `not available` in the Check Run summary.
+
+The exported module seam is
+[`scripts/lib/check-run-outcome.ts`](scripts/lib/check-run-outcome.ts):
+`parseCheckRunCli(args, env)` parses the CLI/environment contract,
+`checkRunOutcome(outcome, context, detailsUrl)` returns a GitHub Check Run
+update without writing, and `reportCheckRun(options)` validates the request and
+PATCHes the existing ID. The exported `CheckRunOutcome`,
+`CheckRunReporterOptions`, and `CheckRunUpdate` types are the corresponding
+interfaces. `reportCheckRun` rejects on invalid input or unsuccessful GitHub
+responses; a transport failure reports that the remote result may be uncertain.
+
 Workflow runtime scripts fall into two dependency tiers based on where they run
 in GitHub Actions:
 
@@ -87,11 +190,15 @@ in GitHub Actions:
   [`lib/checklists.ts`](scripts/lib/checklists.ts) and
   [`lib/comment-memory.ts`](scripts/lib/comment-memory.ts)) run in the `agent`
   job after `pre-agent-steps` installs production `dependencies`
-  (`@octokit/rest`, `vfile`, and `vfile-matter`) into `workflow/` via
+  (`@octokit/rest`, `vfile`, `vfile-matter`, and `yaml`) into `workflow/` via
   `pnpm --dir workflow install --prod --frozen-lockfile --ignore-scripts`.
   They may import declared production `dependencies` alongside Node built-ins
   and local `scripts/` modules. Keep `dependencies` minimal and audited; never
   import packages from `devDependencies` (which remain local/CI-only).
+- [`scripts/prepare-dispatch.ts`](scripts/prepare-dispatch.ts) and its
+  [configuration module](scripts/lib/repository-review-config.ts) use the same
+  production dependencies for the central App workflow; see the
+  [dispatch interface](docs/app-dispatch.md).
 - Scripts that run in jobs or hook contexts without that install step —
   `scripts/select-search-mcp.ts`, `scripts/resolve-inputs.ts`,
   `scripts/write-review-result.ts`, `scripts/review-gate.ts`,
@@ -128,8 +235,9 @@ observable behavior.
 
 ## Change and compile workflows
 
-Edit `shared/` or the entry workflows (`review-deepseek-web-mcp.md` and
-`review-tavily-mcp.md`), then regenerate the executable workflows:
+Edit the applicable `shared/` files or entry workflows (`review-deepseek-web-mcp.md`
+and `review-tavily-mcp.md` for legacy; `app-review-deepseek-web.md` and
+`app-review-tavily.md` for the App), then regenerate the executable workflows:
 
 ```sh
 pnpm workflows:compile
@@ -200,6 +308,19 @@ When changing workflow setup, preserve these implementation constraints:
   `$HOME/.copilot/hooks/ai-review-guardrails.json` and clears unrelated
   `.github/agents` and `.claude/agents` directories from `$GITHUB_WORKSPACE`
   without modifying the `consumer` checkout.
+
+  The preparation CLI accepts `--trusted-bot-login` (or
+  `AI_REVIEW_TRUSTED_BOT_LOGIN`), defaulting to `github-actions[bot]`.
+  Set it to the Private GitHub App's `<app-slug>[bot]` login for App-dispatched
+  reviews. It accepts `--force-full` (or `AI_REVIEW_FORCE_FULL=true`), defaulting
+  to `false`; when enabled it emits `force-full: true` on stdout and appends a
+  forced full-review section to the generated repository review prompt. The
+  reviewer must perform a full three-dot `merge-base..head` review and rebuild
+  **review memory** fresh only after completion; preparation does not clear prior
+  memory on incomplete runs. The module exposes `forceFull` in its result and
+  accepts it in preparation options; `trustedBotLogin` can be supplied with
+  comment-memory options or preparation options.
+
 - **Prompt-and-hook synchronization invariant:** Whenever subagent tool
   restrictions change, update
   [`.github/workflows/shared/review-prompt.md`](.github/workflows/shared/review-prompt.md)
@@ -249,6 +370,7 @@ workflow artifacts:
 pnpm typecheck
 pnpm lint
 pnpm format:check
+pnpm worker:check
 pnpm test
 pnpm workflows:lint
 ```
@@ -280,7 +402,8 @@ commit them with the corresponding source before rerunning `pnpm check`.
 ### Choose useful tests
 
 `pnpm test` discovers colocated tests in `scripts/` (including `lib/`) and
-`.github/workflows/`. Use module tests for owned decisions and `*-cli.test.ts`
+`.github/workflows/`; `pnpm worker:check` discovers Worker tests in
+`worker/src/`. Use module tests for owned decisions and `*-cli.test.ts`
 tests for process contracts and cross-module wiring—for example,
 [`scripts/lib/agent-guardrails.test.ts`](scripts/lib/agent-guardrails.test.ts),
 [`scripts/lib/checklists.test.ts`](scripts/lib/checklists.test.ts),
@@ -295,6 +418,15 @@ exercises the executable `preToolUse` hook over stdin/stdout. Each test should
 detect a distinct realistic fault. Keep independent expected results and a valid
 control alongside rejection cases; identify what protection remains before
 removing or consolidating a test.
+
+The App adds tests for base-pinned config/dispatch, Check Run reporting,
+central engine wiring, and Worker HTTP behavior. Worker tests use signed
+requests and a local fake GitHub HTTP server; they do not call Cloudflare.
+The wizard's static tests check mappings and stage ordering without starting
+the interactive script. Local tests cannot prove live GitHub webhook delivery,
+App permissions, Cloudflare deployment, or Copilot inference; use the
+[public pilot verification guide](docs/consumer-setup.md#operator-provisioning)
+for that human-operated boundary.
 
 Do not duplicate workflow literals in Node assertions as a substitute for
 testing GitHub behavior. [`review.test.ts`](.github/workflows/review.test.ts) executes
@@ -320,8 +452,9 @@ a fresh PR run using the
 Record its run URL, event revisions, implementation SHA, and structured verdict
 in the issue or PR, distinguishing review content from workflow health.
 
-For failed runs, use the
-[rerun and artifact guidance](docs/consumer-setup.md#drafts-changes-and-recovery).
+For App failures use [App recovery](docs/consumer-setup.md#app-recovery-and-reruns);
+for legacy runs use the
+[legacy rerun and artifact guidance](docs/consumer-setup.md#drafts-changes-and-recovery).
 If broken `main` prevents a repair PR from passing review, an authorized
 maintainer may temporarily relax only the review's required-check rule. Keep
 PR-required changes and candidate CI, record the reason, and obtain human

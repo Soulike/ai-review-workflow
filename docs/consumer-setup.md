@@ -1,14 +1,219 @@
 # Consumer setup
 
-Connect a **consumer repository** to `Soulike/ai-review-workflow` for
-pull-request `COMMENT` reviews and a required **review gate**. The workflow
-runs Copilot CLI on GitHub-hosted Linux runners on GitHub.com (no local `pnpm`
-or `gh-aw` installation; GitHub Enterprise Server and alternative provider
-credentials are outside this interface). Consumers follow `@main` directly.
+Connect a public **consumer repository** to `Soulike/ai-review-workflow` for
+pull-request `COMMENT` reviews and a required **review gate**. The Private App
+is the zero-boilerplate path; the legacy reusable workflow remains available
+during migration. Copilot CLI runs on GitHub-hosted Linux runners on GitHub.com;
+consumers need no local `pnpm` or `gh-aw` installation. GitHub Enterprise
+Server and alternative provider credentials are outside this interface.
 
 For canonical terms, see [the domain language](../GLOSSARY.md).
 
-## Source map
+## Private GitHub App
+
+### Install and require `AI Review`
+
+1. The App is private to its owning account (`Soulike`). A public pilot
+   **consumer repository** must be owned by that same account; private and
+   internal repositories are not supported. The owner installs the App on both
+   `Soulike/ai-review-workflow` (fixed central dispatch target) and the pilot
+   repository. Open [the App installation list](https://github.com/settings/installations),
+   configure the installation, select **Only select repositories**, and include
+   the pilot and central repository. A consumer adds **no workflow file, no
+   Actions secrets, no repository variables, and no `pull_request_target`
+   event policy**.
+2. The App triggers on `opened`, `reopened`, `ready_for_review`, `synchronize`,
+   and `converted_to_draft`. It admits only triggering actors with `admin`,
+   `maintain`, or `write` access on the consumer; an untrusted external actor
+   cannot spend central inference quota. Drafts skip inference and receive a
+   non-passing `cancelled` check; mark a PR ready to start review.
+3. In the consumer, open **Settings → Rules → Rulesets** (or branch protection)
+   and require the exact Check Run name **`AI Review`** for the protected
+   branches. It is created on the PR head SHA by the App and links through
+   **Details** to the public central Actions run. Do not require the legacy
+   `<Caller Job Name> / AI review gate` for this path, or internal central
+   engine job names. GitHub may require an initial run before a check can be
+   selected; open a fresh ready PR first if needed.
+4. Use a fresh ready pilot PR to confirm `AI Review` completes and the App
+   publishes a non-binding `COMMENT` review. `approved` passes; `needs-change`
+   fails while any open blocking finding remains. Human approval and separate
+   candidate CI remain required by your own merge policy. The App never grants
+   `contents: write` and cannot count as a human approval.
+
+### Optional repository review configuration
+
+Put optional settings in `.github/ai-review.yml` on the **pull-request base
+revision** (usually the default branch). The App reads that exact `base_sha`;
+changes proposed on `head` cannot weaken or disable their own review. Omit the
+file for zero-config defaults. An empty file or a non-mapping root is invalid;
+an empty mapping (`{}`) is valid. The [dispatch contract and loader](app-dispatch.md#repository-review-configuration-v1)
+own validation; [the upstream defaults](../config/review-defaults.json) own
+the model and effort defaults.
+
+| Field                | Default / behavior                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`            | `true`; `false` skips inference and reports `skipped` (neutral) for this PR. Branch rules may treat skipped checks differently. |
+| `model`              | `gpt-6.1-sol` initially; non-empty string.                                                                                      |
+| `reasoning_effort`   | `xhigh` initially; `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.                                                  |
+| `review_prompt_path` | Empty; base-relative `.md` or `.markdown` file with repository-wide review criteria.                                            |
+| `checklists_path`    | Empty; base-relative directory for additive custom **review checklists**; `.` selects the root.                                 |
+| `network_allowed`    | Empty; comma-separated string or array of strings, normalized to comma-separated domains/gh-aw ecosystems.                      |
+
+```yaml
+enabled: true
+model: gpt-6.1-sol
+reasoning_effort: xhigh
+review_prompt_path: .github/review-prompt.md
+checklists_path: .github/review-checklists
+network_allowed:
+  - example.com
+```
+
+Unknown or duplicate keys, malformed YAML, invalid types, unsupported effort,
+absolute paths, backslashes, or paths escaping the root fail closed before
+inference; the Check Run names the field and actionable failure. Prompt and
+checklist existence/type and symlink containment are verified against the base
+checkout before inference. The prompt is additive baseline guidance only; it
+cannot override safety, publication, or verdict rules. Built-in checklists are
+upstream-owned and cannot be disabled; consumer checklists are additive
+`consumer:<id>` guides (see [checklist format](#configure-inputs-criteria-and-checklists)).
+The `github` egress group and selected search backend are always available;
+`network_allowed` adds to them. No configuration field changes execution or
+credentials. After changing `base` settings, rerun or push to test the landed
+configuration, not a proposed change to it.
+
+DeepSeek is selected whenever its central secret is non-empty; Tavily is
+selected only when DeepSeek is absent. This is configured-key selection, not
+automatic failover after a DeepSeek API failure. If neither secret is present,
+dispatch fails closed before inference.
+
+### App recovery and reruns
+
+- **`Re-run` on `AI Review`** or a standalone PR comment **`/review`**:
+  same-head **incremental review** when prior memory and base/head ancestry
+  qualify; otherwise a full review is automatic. Use after PR discussion or
+  external checks change on the same commit. Native `Re-run` must be on the
+  App-owned `AI Review` Check Run, not an internal central Actions job.
+- **`/review full`**: standalone PR comment from a collaborator forces a full
+  `merge-base..head` review and fresh memory on completion even when
+  incremental review was eligible. Prior memory remains untouched if the run
+  fails or is incomplete.
+- **`needs-change`**: push fixes for a new head or rerun on the same head when
+  discussion or a check resolves an open blocker. A passing candidate CI check
+  alone does not change the AI verdict.
+- **Draft, closed, merged, or superseded PR**: draft conversion cancels prior
+  in-progress checks; a newer push cancels the superseded check and dispatches
+  for the latest SHA. Wait for the latest head's check; do not treat an older
+  completed check as the latest outcome. Mark drafts ready to resume.
+- **`enabled: false`**: `skipped` is neutral; if branch rules require a passing
+  result, keep `enabled: true` or explicitly adjust the ruleset under your
+  policy. Re-enable on `base` and rerun.
+- **Invalid config, dispatch, engine, threat-detection, memory, or publication
+  failure**: inspect the Check Run summary and its linked Actions log. For
+  invalid config, fix the exact field on `base`; for dispatch failure, rerun
+  safely (no prior review was published); for untrusted memory, remove the
+  reported untrusted comment; then rerun. Partial publication failures can
+  recover through a full review. Do not manufacture a passing check.
+- **Private repo or untrusted actor**: the Worker rejects private visibility
+  fail-closed and never dispatches for an untrusted actor. A collaborator may
+  use `Re-run` or `/review` after inspecting a public external PR. Ordinary
+  comments, bot comments, comments on issues, edits/deletions, and closed or
+  draft PR comments do not trigger reviews.
+
+### Operator provisioning
+
+The human owner runs the maintained [interactive wizard](../scripts/setup-app.ts):
+
+```sh
+pnpm setup:app
+```
+
+Run it from a checkout containing the Worker. Install dependencies first with
+`pnpm install --frozen-lockfile --ignore-scripts`. It opens the exact GitHub
+and Cloudflare surfaces in dependency order when run in an interactive
+terminal; non-interactive runs print the URLs without launching a browser.
+It captures secrets with hidden input and saves rerun state as JSON in ignored
+`.cache/ai-review-provisioning/state.json` with mode `0600` on creation
+(custom `SETUP_STATE_FILE` / `ENV_FILE` paths outside `.cache/` trigger an
+explicit warning because they are not guaranteed to be git-ignored).
+Central GitHub Actions secrets and variables are written via authenticated
+`gh` when confirmed.
+
+If installed, `cf auth whoami --json` reuses an existing `cf` login to discover
+the account; otherwise enter its ID manually. The captured account-scoped
+Cloudflare API token is passed only through the environment to the repository’s
+pinned Wrangler, so a separate `wrangler login` is unnecessary. Wrangler
+performs the initial Worker deployment and sets public variables with
+`deploy --keep-vars --var`; it writes Worker secrets via `secret bulk` over
+stdin, never as command arguments. The dashboard remains available as a
+fallback. Automated deployments preserve public variables with `keep_vars:
+true`. The state file contains credentials: delete it after setup if a local
+copy is undesirable. Routine Worker deployments need no wizard or operator
+action.
+
+The private App's registration has global repository permissions; GitHub does
+not support per-installation permission differences:
+
+| Permission           | Access                |
+| -------------------- | --------------------- |
+| Actions              | **Read & write**      |
+| Contents             | **Read-only**         |
+| Pull requests        | Read & write          |
+| Issues               | Read & write          |
+| Checks               | Read & write          |
+| Statuses             | Read-only             |
+| Discussions          | Read-only             |
+| Security events      | Read-only             |
+| Vulnerability alerts | Read-only             |
+| Metadata             | Read-only (automatic) |
+
+`Actions: write` is required globally for GitHub’s `workflow_dispatch` REST
+endpoint; the Worker fixes dispatch to `Soulike/ai-review-workflow`, ref
+`main`, workflow `app-review.yml`. Its central token is restricted to the
+`ai-review-workflow` repository and requests only `actions: write`. Consumer
+tokens are separate: the Worker requests `checks: write`, `metadata: read`,
+and `pull_requests: read` (no Actions write or Contents write); central
+preparation/agent reads a single consumer, publication has single-consumer
+issues/pull-request writes, and the reporter requests only `checks: write`.
+The App never requests `contents: write`. These are token-level restrictions,
+not separate GitHub installation permissions; a holder of the App private key
+can mint other permitted tokens. See [Worker token boundaries](../worker/README.md#interface).
+
+Central GitHub Actions settings (never consumer settings):
+
+| Kind     | Name                        | Use                                                      |
+| -------- | --------------------------- | -------------------------------------------------------- |
+| Variable | `AI_REVIEW_APP_CLIENT_ID`   | App client ID for Actions token minting (not numeric ID) |
+| Variable | `AI_REVIEW_APP_SLUG`        | App URL slug, also used to authenticate `<slug>[bot]`    |
+| Secret   | `AI_REVIEW_APP_PRIVATE_KEY` | Same PEM as the Worker; used by Actions token minting    |
+| Secret   | `DEEPSEEK_API_KEY`          | Preferred search MCP; at least one search key required   |
+| Secret   | `TAVILY_API_KEY`            | Fallback search MCP                                      |
+| Secret   | `CLOUDFLARE_API_TOKEN`      | Workers Scripts: Edit for the intended account           |
+| Secret   | `CLOUDFLARE_ACCOUNT_ID`     | Intended Cloudflare account                              |
+
+Cloudflare Worker bindings:
+
+| Kind     | Name                     | Use                                     |
+| -------- | ------------------------ | --------------------------------------- |
+| Variable | `GITHUB_APP_ID`          | Numeric App ID, stored as a string      |
+| Variable | `AI_REVIEW_APP_SLUG`     | The same App URL slug                   |
+| Secret   | `GITHUB_APP_PRIVATE_KEY` | Same App PEM as central Actions         |
+| Secret   | `GITHUB_WEBHOOK_SECRET`  | Shared with the GitHub App webhook form |
+
+`GITHUB_API_BASE_URL` / `GITHUB_API_URL` are optional fake-test overrides
+only; do not configure them for production. The [automated deployment
+workflow](../.github/workflows/deploy-worker.yml) runs Worker checks before
+deploying `main`; Cloudflare credentials are only exposed to its deploy step.
+To verify a pilot, use a fresh public PR and confirm the Check Run, publication,
+and public central log; this guide does not claim a live pilot was provisioned.
+
+## Legacy reusable workflow
+
+The legacy `ai-review.yml` caller remains supported during coexistence; it
+follows `@main` directly. Do not enable both paths on the same repository at
+once. The sections below apply only to legacy consumers.
+
+### Source map
 
 Read the authoritative source files directly when you need exact defaults,
 error behavior, or schemas:
@@ -28,7 +233,7 @@ error behavior, or schemas:
   [`scripts/engine-gate.ts`](../scripts/engine-gate.ts),
   [`scripts/review-gate.ts`](../scripts/review-gate.ts)
 
-## Prerequisites
+### Prerequisites
 
 - **Copilot CLI entitlement:** The caller passes `GITHUB_TOKEN` with
   `copilot-requests: write`, which requires repository/organization Copilot CLI
@@ -48,7 +253,7 @@ error behavior, or schemas:
   `@soulike/deepseek-web-mcp` (`@latest`) and ignores `TAVILY_API_KEY`;
   otherwise `TAVILY_API_KEY` is used; missing both fails setup.
 
-## Call the workflow
+### Call the workflow
 
 Invoke `Soulike/ai-review-workflow/.github/workflows/ai-review.yml@main` from a
 job's `uses:` under `.github/workflows/` (such as `review-pr.yml`; avoid
@@ -103,7 +308,7 @@ jobs:
       DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
 ```
 
-## Configure inputs, criteria, and checklists
+### Configure inputs, criteria, and checklists
 
 Pass optional `with` inputs defined in [`.github/workflows/ai-review.yml`](../.github/workflows/ai-review.yml)
 (such as `model`, `review-prompt-path`, `checklists-path`, and
@@ -178,7 +383,7 @@ Pass optional `with` inputs defined in [`.github/workflows/ai-review.yml`](../.g
   ecosystems added to the defaults (`github` + active search backend host); see
   [gh-aw's network reference](https://github.github.com/gh-aw/reference/network/#caller-extensible-allowlist-networkallowed-input).
 
-## Verify and require the gate
+### Verify and require the gate
 
 An introducing PR cannot verify a new `pull_request_target` workflow. After the
 caller and any configured prompt/checklist files reach the default branch:
@@ -194,7 +399,7 @@ caller and any configured prompt/checklist files reach the default branch:
    the example) in branch protection/rulesets while keeping human merge approval
    and candidate CI.
 
-## Drafts, changes, and recovery
+### Drafts, changes, and recovery
 
 Draft PRs skip inference and fail the gate. Each run evaluates its event's fixed
 `base` and `head` revisions: push new commits (triggering a fresh PR event) to

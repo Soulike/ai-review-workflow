@@ -1,5 +1,11 @@
 # Use stateless structured review results
 
+> **Partially updated by
+> [ADR 0014](0014-deliver-reviews-via-private-github-app-with-centralized-gh-aw-execution.md):**
+> App-dispatched runs retain structured verdict artifacts and run-local
+> validation while adding pre-execution live `head_sha` freshness checks and
+> control-plane cancellation of superseded `AI Review` Check Runs.
+
 The cross-run independence rule was partially superseded by
 [ADR 0012](0012-use-stateful-incremental-reviews-with-comment-memory.md) for
 follow-up pull-request reviews. Structured verdict artifacts and run-local

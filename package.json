@@ -13,25 +13,29 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "worker:check": "pnpm --ignore-workspace --dir worker --config.verify-deps-before-run=false run check",
+    "setup:app": "node scripts/setup-app.ts",
     "preflight": "node scripts/preflight.ts",
     "workflows:compile": "node scripts/compile.ts",
     "tools:setup": "bash scripts/setup-ci-tools.sh",
     "workflows:check": "node scripts/check.ts",
     "workflows:lint": "node scripts/lint-workflows.ts",
-    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm workflows:check && pnpm workflows:lint"
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm worker:check && pnpm test && pnpm workflows:check && pnpm workflows:lint"
   },
   "dependencies": {
     "@octokit/rest": "^22.0.1",
     "vfile": "^6.0.3",
-    "vfile-matter": "^5.0.1"
+    "vfile-matter": "^5.0.1",
+    "yaml": "^2.9.0"
   },
   "devDependencies": {
+    "@clack/prompts": "^1.9.0",
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.13.3",
     "eslint": "^10.10.0",
+    "open": "^11.0.4",
     "prettier": "^3.9.6",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.69.0",
-    "yaml": "^2.9.0"
+    "typescript-eslint": "^8.69.0"
   }
 }

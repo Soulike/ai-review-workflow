@@ -9,8 +9,12 @@ for (const [file, job] of [
   [".github/workflows/review-pr.yml", "review"],
   [".github/workflows/ai-review.yml", "engine_deepseek_web"],
   [".github/workflows/ai-review.yml", "engine_tavily"],
+  [".github/workflows/app-review.yml", "engine_deepseek_web"],
+  [".github/workflows/app-review.yml", "engine_tavily"],
   [".github/workflows/review-deepseek-web-mcp.lock.yml", "agent"],
   [".github/workflows/review-tavily-mcp.lock.yml", "agent"],
+  [".github/workflows/app-review-deepseek-web.lock.yml", "agent"],
+  [".github/workflows/app-review-tavily.lock.yml", "agent"],
 ] as const) {
   const workflow = parseDocument(await readFile(file, "utf8"));
   for (const permission of ["checks", "statuses"]) {
@@ -36,10 +40,14 @@ const { stdout, stderr } = await promisify(execFile)(
     "-ignore",
     'unexpected key "queue" for "concurrency"',
     ".github/workflows/ci.yml",
+    ".github/workflows/deploy-worker.yml",
     ".github/workflows/ai-review.yml",
+    ".github/workflows/app-review.yml",
     ".github/workflows/review-pr.yml",
     ".github/workflows/review-deepseek-web-mcp.lock.yml",
     ".github/workflows/review-tavily-mcp.lock.yml",
+    ".github/workflows/app-review-deepseek-web.lock.yml",
+    ".github/workflows/app-review-tavily.lock.yml",
   ],
 );
 process.stdout.write(stdout);

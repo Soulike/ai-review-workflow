@@ -1,5 +1,13 @@
 # Own the review pipeline in a reusable workflow
 
+> **Superseded for target delivery by
+> [ADR 0014](0014-deliver-reviews-via-private-github-app-with-centralized-gh-aw-execution.md):**
+> New delivery moves to a Private GitHub App with a Cloudflare Workers control
+> plane and centralized cross-repo `gh-aw` execution in this repository. The
+> reusable workflow remains active alongside the App during consumer migration
+> until existing consumers complete cutover; the original decision is recorded
+> below.
+
 The verdict-authentication aspects of this decision were superseded by
 [ADR 0008](0008-use-stateless-structured-review-results.md). Reusable pipeline
 ownership remains unchanged; the original decision is recorded below.

@@ -34,7 +34,7 @@ jobs:
         run: pnpm tools:setup
         env:
           GH_TOKEN: ${{ github.token }}
-      - name: Validate candidate code
+      - name: Validate repository and Worker
         run: pnpm check
         env:
           GH_TOKEN: ${{ github.token }}
