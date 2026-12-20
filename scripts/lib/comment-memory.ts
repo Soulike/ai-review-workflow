@@ -5,8 +5,8 @@ import { Octokit } from "@octokit/rest";
 export const DEFAULT_GITHUB_API_URL = "https://api.github.com";
 export const DEFAULT_COMMENT_MEMORY_DIR = "/tmp/gh-aw/comment-memory";
 export const AI_REVIEW_MEMORY_FILE = "ai-review-state.md";
+export const DEFAULT_TRUSTED_BOT_LOGIN = "github-actions[bot]";
 
-const TRUSTED_AUTHOR_LOGIN = "github-actions[bot]";
 const TRUSTED_AUTHOR_TYPE = "Bot";
 const PROVENANCE_MARKER = "<!-- gh-aw-agentic-workflow:";
 const FENCED_MEMORY_MARKER = "gh-aw-comment-memory:";
@@ -19,6 +19,7 @@ export type CommentMemoryVerificationOptions = {
   readonly token: string;
   readonly apiBaseUrl?: string;
   readonly commentMemoryDir?: string;
+  readonly trustedBotLogin?: string;
 };
 
 export type CommentMemoryVerificationResult = {
@@ -32,6 +33,22 @@ function isEnoent(error: unknown): boolean {
 
 function normalizeLineEndings(value: string): string {
   return value.replaceAll("\r\n", "\n");
+}
+
+function resolveTrustedBotLogin(login: string | undefined): string {
+  if (login === undefined) {
+    return DEFAULT_TRUSTED_BOT_LOGIN;
+  }
+  if (
+    login.length <= "[bot]".length ||
+    !login.endsWith("[bot]") ||
+    login.trim() !== login
+  ) {
+    throw new Error(
+      `Invalid trusted bot login "${login}": expected a GitHub bot login such as "<app-slug>[bot]".`,
+    );
+  }
+  return login;
 }
 
 function hasInvalidSlugChars(segment: string): boolean {
@@ -133,6 +150,7 @@ async function removeUnrelatedMemoryFiles(
 async function verifyMaterializedStateFile(
   commentMemoryDir: string,
   prNumber: number,
+  trustedBotLogin: string,
   trustedBotBodies: readonly string[],
 ): Promise<boolean> {
   let dirStats;
@@ -171,7 +189,7 @@ async function verifyMaterializedStateFile(
   ).trim();
   if (trustedBotBodies.length === 0) {
     throw new Error(
-      `Materialized comment-memory file "${stateFilePath}" has no trusted ${TRUSTED_AUTHOR_LOGIN} gh-aw comment on PR #${prNumber}.`,
+      `Materialized comment-memory file "${stateFilePath}" has no trusted ${trustedBotLogin} gh-aw comment on PR #${prNumber}.`,
     );
   }
   if (
@@ -179,7 +197,7 @@ async function verifyMaterializedStateFile(
     !trustedBotBodies.some((body) => body.includes(trimmedContent))
   ) {
     throw new Error(
-      `Materialized comment-memory file "${stateFilePath}" does not match any trusted ${TRUSTED_AUTHOR_LOGIN} gh-aw comment on PR #${prNumber}.`,
+      `Materialized comment-memory file "${stateFilePath}" does not match any trusted ${trustedBotLogin} gh-aw comment on PR #${prNumber}.`,
     );
   }
   return true;
@@ -200,6 +218,7 @@ export async function verifyAndCleanCommentMemory(
       "GITHUB_TOKEN is required to verify PR comment-memory origin.",
     );
   }
+  const trustedBotLogin = resolveTrustedBotLogin(options.trustedBotLogin);
   const rawApiUrl = options.apiBaseUrl?.trim();
   const baseUrl =
     rawApiUrl && rawApiUrl.length > 0
@@ -249,7 +268,7 @@ export async function verifyAndCleanCommentMemory(
       scannedComments += 1;
       const rawBody = typeof comment.body === "string" ? comment.body : "";
       const hasTrustedAuthor =
-        comment.user?.login === TRUSTED_AUTHOR_LOGIN &&
+        comment.user?.login === trustedBotLogin &&
         comment.user?.type === TRUSTED_AUTHOR_TYPE;
       const hasProvenance = rawBody.includes(PROVENANCE_MARKER);
 
@@ -265,7 +284,7 @@ export async function verifyAndCleanCommentMemory(
           ? `comment #${comment.id} (${comment.html_url})`
           : `comment #${comment.id}`;
         const reason = !hasTrustedAuthor
-          ? `untrusted author ${authorLogin} (type: ${authorType}; expected ${TRUSTED_AUTHOR_LOGIN} with type ${TRUSTED_AUTHOR_TYPE})`
+          ? `untrusted author ${authorLogin} (type: ${authorType}; expected ${trustedBotLogin} with type ${TRUSTED_AUTHOR_TYPE})`
           : `missing gh-aw provenance marker (${PROVENANCE_MARKER})`;
         throw new Error(
           `Untrusted gh-aw comment-memory block detected in PR #${options.prNumber} ${location}: ${reason}. Remove the untrusted comment and rerun.`,
@@ -279,6 +298,7 @@ export async function verifyAndCleanCommentMemory(
   const memoryDirExists = await verifyMaterializedStateFile(
     commentMemoryDir,
     options.prNumber,
+    trustedBotLogin,
     trustedBotBodies,
   );
   const removedUnrelatedFiles = memoryDirExists

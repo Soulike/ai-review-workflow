@@ -257,6 +257,19 @@ When changing workflow setup, preserve these implementation constraints:
   `$HOME/.copilot/hooks/ai-review-guardrails.json` and clears unrelated
   `.github/agents` and `.claude/agents` directories from `$GITHUB_WORKSPACE`
   without modifying the `consumer` checkout.
+
+  The preparation CLI accepts `--trusted-bot-login` (or
+  `AI_REVIEW_TRUSTED_BOT_LOGIN`), defaulting to `github-actions[bot]`.
+  Set it to the Private GitHub App's `<app-slug>[bot]` login for App-dispatched
+  reviews. It accepts `--force-full` (or `AI_REVIEW_FORCE_FULL=true`), defaulting
+  to `false`; when enabled it emits `force-full: true` on stdout and appends a
+  forced full-review section to the generated repository review prompt. The
+  reviewer must perform a full three-dot `merge-base..head` review and rebuild
+  **review memory** fresh only after completion; preparation does not clear prior
+  memory on incomplete runs. The module exposes `forceFull` in its result and
+  accepts it in preparation options; `trustedBotLogin` can be supplied with
+  comment-memory options or preparation options.
+
 - **Prompt-and-hook synchronization invariant:** Whenever subagent tool
   restrictions change, update
   [`.github/workflows/shared/review-prompt.md`](.github/workflows/shared/review-prompt.md)
