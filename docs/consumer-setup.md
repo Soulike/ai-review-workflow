@@ -125,9 +125,9 @@ Pass optional `with` inputs defined in [`.github/workflows/ai-review.yml`](../.g
   and built-in **review checklists** come from the live `knowledge-base`
   `workflow-review-pull-request` Skill. Completed reviews publish inline
   comments and one consolidated `COMMENT` review following
-  `workflow-review-pull-request`'s output contract with CI provenance
-  (`🤖 AI review`, reviewed commit link, model, and applied built-in plus
-  `consumer:<id>` **review checklists**) in the metadata footer, and maintain
+  `workflow-review-pull-request`'s output contract (recording applied built-in
+  and `consumer:<id>` **review checklists** in its metadata footer, alongside
+  `gh-aw`'s generated CI execution and model provenance footer), and maintain
   one collapsed `Comment Memory` (`ai-review-state`) bot comment on the PR.
   Review prose does not replace human approval; the **review gate** reads a
   separate structured **review verdict** (`approved`, or `needs-change` when any
