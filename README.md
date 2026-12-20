@@ -18,6 +18,7 @@ configuration, an optional **repository review prompt**, and optional additive
 custom checklists without installing or maintaining the implementation.
 
 - [Set up and configure a consumer repository, including its Actions policy, checklists, incremental reviews, and recovery](docs/consumer-setup.md)
+- [App dispatch preparation and the central orchestration interface](docs/app-dispatch.md)
 - [Contribute to the workflow](CONTRIBUTING.md)
 - [Domain language](GLOSSARY.md) and [architectural decisions](docs/adr/)
 

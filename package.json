@@ -23,7 +23,8 @@
   "dependencies": {
     "@octokit/rest": "^22.0.1",
     "vfile": "^6.0.3",
-    "vfile-matter": "^5.0.1"
+    "vfile-matter": "^5.0.1",
+    "yaml": "^2.9.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -31,7 +32,6 @@
     "eslint": "^10.10.0",
     "prettier": "^3.9.6",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.69.0",
-    "yaml": "^2.9.0"
+    "typescript-eslint": "^8.69.0"
   }
 }
