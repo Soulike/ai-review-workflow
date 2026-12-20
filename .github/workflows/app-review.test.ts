@@ -254,6 +254,22 @@ test("App engines preserve native v1.2.2 scoping, backend parity and output tran
           item.get("name") === "Check out trusted root instructions",
       ),
     );
+    const gateway = step(agentSteps, "Start MCP Gateway");
+    assert.ok(isMap(gateway));
+    const gatewayRun = String(gateway.get("run"));
+    const trustedBotsMatch = gatewayRun.match(
+      /"trustedBots":\s*(\[[^\r\n]+\])/u,
+    );
+    assert.ok(
+      trustedBotsMatch?.[1],
+      "Missing trustedBots in Start MCP Gateway",
+    );
+    assert.deepEqual(JSON.parse(trustedBotsMatch[1]), [
+      "github-advanced-security[bot]",
+      "github-advanced-security",
+      "soulike-s-ai-reviewer[bot]",
+      "soulike-s-ai-reviewer",
+    ]);
     const verifyMemory = step(agentSteps, "Verify comment-memory origin");
     assert.ok(isMap(verifyMemory));
     assert.equal(
