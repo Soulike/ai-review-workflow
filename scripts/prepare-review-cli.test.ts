@@ -179,6 +179,7 @@ test("prepare-review CLI wires env vars, computes three-dot diff, embeds additiv
     promptText,
     /^CLI base prompt\.\n\n## Additional consumer review checklists/u,
   );
+  assert.doesNotMatch(promptText, /force-full/u);
   assert.match(promptText, /`consumer:domain`/u);
   assert.match(promptText, /`consumer:security`/u);
 
@@ -274,6 +275,10 @@ test("prepare-review CLI wires env vars, computes three-dot diff, embeds additiv
     /no custom consumer review checklists/u,
   );
   assert.equal(await readFile(promptOutput, "utf8"), "CLI base prompt.\n");
+  assert.equal(
+    await readFile(path.join(commentMemoryDir, "ai-review-state.md"), "utf8"),
+    `${stateBody}\n`,
+  );
   await assert.rejects(readdir(stagingChecklistsDir), { code: "ENOENT" });
   await assert.rejects(readdir(path.join(workspace, ".github", "agents")), {
     code: "ENOENT",
@@ -332,6 +337,157 @@ test("prepare-review CLI wires env vars, computes three-dot diff, embeds additiv
       return true;
     },
   );
+});
+
+test("prepare-review CLI forwards explicit App bot and forced full mode while preserving prior memory", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "prepare-review-app-cli-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "source");
+  const consumer = path.join(root, "consumer");
+  const home = path.join(root, "home");
+  const prompt = path.join(root, "staging", "repository-review-prompt.md");
+  const diff = path.join(root, "staging", "diff-summary.txt");
+  const commentMemoryDir = path.join(root, "staging", "comment-memory");
+  const staging = path.join(root, "staging", "checklists");
+  await mkdir(home, { recursive: true });
+  await mkdir(commentMemoryDir, { recursive: true });
+  await mkdir(path.join(source, "custom-checklists"), { recursive: true });
+  const stateBody = "# AI Review State\nPrior completed review\n";
+  const statePath = path.join(commentMemoryDir, "ai-review-state.md");
+  await writeFile(statePath, stateBody);
+  const bot = "review-app[bot]";
+  let origin = { login: bot, type: "Bot" };
+  const apiBaseUrl = await startGitHubApiServer(t, (_req, res) => {
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+    res.end(
+      JSON.stringify([
+        {
+          id: 701,
+          user: origin,
+          body: [
+            "``````gh-aw-comment-memory:ai-review-state",
+            stateBody.trim(),
+            "``````",
+            "<!-- gh-aw-agentic-workflow: AI Review -->",
+          ].join("\n"),
+        },
+      ]),
+    );
+  });
+  const git = async (cwd: string, ...args: string[]) =>
+    (await execute("git", ["-C", cwd, ...args])).stdout.trim();
+  await git(source, "init", "-q");
+  await git(source, "config", "user.email", "cli@example.invalid");
+  await git(source, "config", "user.name", "CLI Test");
+  await writeFile(path.join(source, "review.md"), "App base criteria.\n");
+  await writeFile(
+    path.join(source, "custom-checklists", "domain.md"),
+    "---\ndescription: App consumer checklist.\n---\nCheck domain.\n",
+  );
+  await git(source, "add", ".");
+  await git(source, "commit", "-qm", "base");
+  const base = await git(source, "rev-parse", "HEAD");
+  await writeFile(path.join(source, "change.txt"), "app change\n");
+  await git(source, "add", ".");
+  await git(source, "commit", "-qm", "head");
+  const head = await git(source, "rev-parse", "HEAD");
+  await git(source, "update-ref", "refs/pull/11/head", head);
+  await execute("git", ["clone", "--quiet", source, consumer]);
+  await git(consumer, "checkout", "--quiet", base);
+
+  const args = [
+    entrypoint,
+    "--repository-root",
+    consumer,
+    "--staging-checklists-dir",
+    staging,
+    "--review-prompt-output",
+    prompt,
+    "--diff-summary-output",
+    diff,
+    "--comment-memory-dir",
+    commentMemoryDir,
+  ];
+  const env = {
+    PATH: process.env.PATH ?? "",
+    HOME: home,
+    AI_REVIEW_REASONING_EFFORT: "high",
+    AI_REVIEW_PROMPT_PATH: "review.md",
+    AI_REVIEW_BASE_SHA: base,
+    AI_REVIEW_HEAD_SHA: head,
+    AI_REVIEW_PR_NUMBER: "11",
+    GITHUB_TOKEN: "fake-token",
+    GITHUB_REPOSITORY: "octo/cli",
+    GITHUB_API_URL: apiBaseUrl,
+  };
+  const { stdout } = await execute(
+    process.execPath,
+    [...args, "--trusted-bot-login", bot, "--force-full"],
+    { env },
+  );
+  assert.match(stdout, /force-full: true/u);
+  assert.match(
+    await readFile(prompt, "utf8"),
+    /^App base criteria\.\n\n## Forced full review/u,
+  );
+  assert.match(await readFile(prompt, "utf8"), /force-full: true/u);
+  assert.match(await readFile(diff, "utf8"), /change\.txt/u);
+  assert.equal(await readFile(statePath, "utf8"), stateBody);
+
+  await execute(process.execPath, args, {
+    env: {
+      ...env,
+      AI_REVIEW_TRUSTED_BOT_LOGIN: bot,
+      AI_REVIEW_FORCE_FULL: "false",
+    },
+  });
+  assert.equal(await readFile(prompt, "utf8"), "App base criteria.\n");
+  await execute(process.execPath, args, {
+    env: {
+      ...env,
+      AI_REVIEW_TRUSTED_BOT_LOGIN: bot,
+      AI_REVIEW_FORCE_FULL: "true",
+    },
+  });
+  assert.match(await readFile(prompt, "utf8"), /force-full: true/u);
+  assert.equal(await readFile(statePath, "utf8"), stateBody);
+
+  await execute(process.execPath, args, {
+    env: {
+      ...env,
+      AI_REVIEW_TRUSTED_BOT_LOGIN: bot,
+      AI_REVIEW_FORCE_FULL: "true",
+      AI_REVIEW_CHECKLISTS_PATH: "custom-checklists",
+    },
+  });
+  const withChecklist = await readFile(prompt, "utf8");
+  assert.match(withChecklist, /consumer:domain/u);
+  assert.ok(
+    withChecklist.indexOf("consumer:domain") <
+      withChecklist.indexOf("## Forced full review"),
+  );
+  assert.equal(await readFile(statePath, "utf8"), stateBody);
+
+  await assert.rejects(
+    execute(process.execPath, args, {
+      env: { ...env, AI_REVIEW_FORCE_FULL: "invalid" },
+    }),
+    /AI_REVIEW_FORCE_FULL must be/u,
+  );
+  assert.equal(await readFile(statePath, "utf8"), stateBody);
+
+  origin = { login: "github-actions[bot]", type: "Bot" };
+  await assert.rejects(
+    execute(process.execPath, args, {
+      env: {
+        ...env,
+        AI_REVIEW_TRUSTED_BOT_LOGIN: bot,
+        AI_REVIEW_FORCE_FULL: "true",
+      },
+    }),
+    /untrusted author github-actions/u,
+  );
+  assert.equal(await readFile(statePath, "utf8"), stateBody);
 });
 
 test("prepare-review CLI fails closed before staging or workspace cleanup on spoofed comment memory or missing GitHub coordinates", async (t) => {

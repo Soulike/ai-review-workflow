@@ -27,21 +27,33 @@ const DIFF_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/u;
 const DEFAULT_REPOSITORY_REVIEW_PROMPT =
   "No additional repository review criteria.\n";
+const FORCED_FULL_REVIEW_SECTION = [
+  "## Forced full review",
+  "",
+  "force-full: true",
+  "",
+  "The explicit /review full request is active. Execute a full three-dot merge-base..head review of the pull-request contribution, not an incremental review. Rebuild review memory fresh on completion only (write ai-review-state.md then); leave prior memory untouched if the review is incomplete, fails, or is cancelled.",
+  "",
+].join("\n");
 
 export type PrepareReviewCommentMemoryOptions = {
   readonly repository: string;
   readonly apiBaseUrl?: string;
   readonly commentMemoryDir?: string;
+  readonly trustedBotLogin?: string;
 };
 
 export type PrepareReviewOptions = {
   readonly consumerChecklists?: ConsumerChecklistStagingOptions;
   readonly guardrails?: AgentGuardrailsOptions;
+  readonly trustedBotLogin?: string;
+  readonly forceFull?: boolean;
 };
 
 export type PreparedReview = ReviewSettings & {
   readonly mergeBaseSha: string;
   readonly diffSummary: string;
+  readonly forceFull: boolean;
   readonly repositoryReviewPrompt: string;
   readonly commentMemory: CommentMemoryVerificationResult;
   readonly consumerChecklists: StagedConsumerChecklistsResult | null;
@@ -68,16 +80,28 @@ function formatDiffSummary(
 function renderRepositoryReviewPrompt(
   reviewPromptContent: string | null,
   consumerChecklistsIndex: string | null,
+  forceFull: boolean,
 ): string {
   const baseContent = reviewPromptContent ?? DEFAULT_REPOSITORY_REVIEW_PROMPT;
-  if (consumerChecklistsIndex === null) {
-    return baseContent;
+  let prompt = baseContent;
+  if (consumerChecklistsIndex !== null) {
+    const trimmedBase = baseContent.trimEnd();
+    prompt =
+      trimmedBase.length === 0
+        ? consumerChecklistsIndex
+        : `${trimmedBase}\n\n${consumerChecklistsIndex}`;
   }
-  const trimmedBase = baseContent.trimEnd();
-  if (trimmedBase.length === 0) {
-    return consumerChecklistsIndex;
+  if (!forceFull) {
+    return prompt;
   }
-  return `${trimmedBase}\n\n${consumerChecklistsIndex}`;
+  const separator = prompt.endsWith("\n\n")
+    ? ""
+    : prompt.endsWith("\n")
+      ? "\n"
+      : prompt.length === 0
+        ? ""
+        : "\n\n";
+  return `${prompt}${separator}${FORCED_FULL_REVIEW_SECTION}`;
 }
 
 async function resolveMergeBase(
@@ -153,10 +177,20 @@ export async function prepareReview(
     target.baseSha,
     target.expectedHeadSha,
   );
+  const trustedBotLogin =
+    options?.trustedBotLogin ?? commentMemory.trustedBotLogin;
+  if (
+    options?.trustedBotLogin !== undefined &&
+    commentMemory.trustedBotLogin !== undefined &&
+    options.trustedBotLogin !== commentMemory.trustedBotLogin
+  ) {
+    throw new Error("Conflicting trusted bot login options.");
+  }
   const verifiedCommentMemory = await verifyAndCleanCommentMemory({
     repository: commentMemory.repository,
     prNumber: target.prNumber,
     token,
+    ...(trustedBotLogin !== undefined ? { trustedBotLogin } : {}),
     ...(commentMemory.apiBaseUrl !== undefined
       ? { apiBaseUrl: commentMemory.apiBaseUrl }
       : {}),
@@ -190,13 +224,16 @@ export async function prepareReview(
   const guardrails =
     guardrailsPlan !== null ? await applyAgentGuardrails(guardrailsPlan) : null;
 
+  const forceFull = options?.forceFull ?? false;
   return {
     ...settings,
     mergeBaseSha,
     diffSummary: formatDiffSummary(target, mergeBaseSha, rawDiffStat),
+    forceFull,
     repositoryReviewPrompt: renderRepositoryReviewPrompt(
       settings.reviewPrompt?.content ?? null,
       consumerChecklists?.indexSection ?? null,
+      forceFull,
     ),
     commentMemory: verifiedCommentMemory,
     consumerChecklists,

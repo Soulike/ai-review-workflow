@@ -149,6 +149,7 @@ test("prepares a separate consumer's base criteria and head objects without exec
     "fake-token",
     commentMemory,
   );
+  assert.equal(settings.forceFull, false);
   assert.equal(settings.reviewPrompt?.content, "Trusted base criteria\n");
   assert.equal(settings.repositoryReviewPrompt, "Trusted base criteria\n");
   assert.equal(settings.mergeBaseSha, baseSha);
@@ -205,6 +206,203 @@ test("prepares a separate consumer's base criteria and head objects without exec
     ),
     /exact event base/u,
   );
+});
+
+test("authenticates only the configured App bot and its provenance when materializing review memory", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "review-app-memory-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { consumer, baseSha, expectedHeadSha } =
+    await createConsumerRepoFixture(root);
+  const commentMemoryDir = path.join(root, "comment-memory");
+  await mkdir(commentMemoryDir);
+  const stateBody = "# AI Review State\n\n## Baseline\n- round: 3\n";
+  await writeFile(
+    path.join(commentMemoryDir, "ai-review-state.md"),
+    `${stateBody}\n`,
+  );
+  const bot = "review-app[bot]";
+  let comments: readonly Record<string, unknown>[] = [];
+  const api = await startGitHubApiServer(t, (_req, res) => {
+    respondJson(res, 200, comments);
+  });
+  const target = { baseSha, expectedHeadSha, prNumber: 42 };
+  const commentMemory = {
+    repository: "octo/consumer",
+    apiBaseUrl: api.baseUrl,
+    commentMemoryDir,
+    trustedBotLogin: bot,
+  };
+  const inputs = {
+    model: undefined,
+    reasoningEffort: "high",
+    reviewPromptPath: undefined,
+  };
+  const memoryComment = (login: string, type: string, provenance = true) => ({
+    id: 501,
+    user: { login, type },
+    body: [
+      "``````gh-aw-comment-memory:ai-review-state",
+      stateBody.trim(),
+      "``````",
+      ...(provenance ? ["<!-- gh-aw-agentic-workflow: AI Review -->"] : []),
+    ].join("\n"),
+  });
+
+  comments = [memoryComment(bot, "Bot")];
+  const prepared = await prepareReview(
+    consumer,
+    inputs,
+    target,
+    "fake-token",
+    commentMemory,
+  );
+  assert.equal(prepared.commentMemory.scannedComments, 1);
+  assert.equal(
+    await readFile(path.join(commentMemoryDir, "ai-review-state.md"), "utf8"),
+    `${stateBody}\n`,
+  );
+  const withTopLevelOption = await prepareReview(
+    consumer,
+    inputs,
+    target,
+    "fake-token",
+    {
+      repository: commentMemory.repository,
+      apiBaseUrl: api.baseUrl,
+      commentMemoryDir,
+    },
+    { trustedBotLogin: bot },
+  );
+  assert.equal(withTopLevelOption.commentMemory.scannedComments, 1);
+
+  for (const [login, type, provenance, failure] of [
+    ["alice", "User", true, /untrusted author alice/u],
+    ["github-actions[bot]", "Bot", true, /untrusted author github-actions/u],
+    [bot, "User", true, /type: User/u],
+    [bot, "Bot", false, /missing gh-aw provenance/u],
+  ] as const) {
+    comments = [memoryComment(login, type, provenance)];
+    await assert.rejects(
+      prepareReview(consumer, inputs, target, "fake-token", commentMemory),
+      failure,
+    );
+    assert.equal(
+      await readFile(path.join(commentMemoryDir, "ai-review-state.md"), "utf8"),
+      `${stateBody}\n`,
+    );
+  }
+
+  await assert.rejects(
+    prepareReview(consumer, inputs, target, "fake-token", {
+      ...commentMemory,
+      trustedBotLogin: "alice",
+    }),
+    /Invalid trusted bot login/u,
+  );
+  comments = [memoryComment(bot, "Bot")];
+  await writeFile(
+    path.join(commentMemoryDir, "ai-review-state.md"),
+    "# AI Review State\nDifferent state\n",
+  );
+  await assert.rejects(
+    prepareReview(consumer, inputs, target, "fake-token", commentMemory),
+    /does not match any trusted review-app\[bot\]/u,
+  );
+  assert.equal(
+    await readFile(path.join(commentMemoryDir, "ai-review-state.md"), "utf8"),
+    "# AI Review State\nDifferent state\n",
+  );
+});
+
+test("forced full review adds an explicit signal without clearing prior memory or changing Git evidence", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "review-forced-full-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { consumer, baseSha, expectedHeadSha } =
+    await createConsumerRepoFixture(root);
+  const commentMemoryDir = path.join(root, "comment-memory");
+  await mkdir(commentMemoryDir);
+  const stateBody = "# AI Review State\n\n## Baseline\n- round: 4\n";
+  const statePath = path.join(commentMemoryDir, "ai-review-state.md");
+  await writeFile(statePath, `${stateBody}\n`);
+  const api = await startGitHubApiServer(t, (_req, res) => {
+    respondJson(res, 200, [
+      {
+        id: 601,
+        user: { login: "github-actions[bot]", type: "Bot" },
+        body: [
+          "``````gh-aw-comment-memory:ai-review-state",
+          stateBody.trim(),
+          "``````",
+          "<!-- gh-aw-agentic-workflow: AI Review -->",
+        ].join("\n"),
+      },
+    ]);
+  });
+  const inputs = {
+    model: undefined,
+    reasoningEffort: "high",
+    reviewPromptPath: undefined,
+  };
+  const target = { baseSha, expectedHeadSha, prNumber: 42 };
+  const commentMemory = {
+    repository: "octo/consumer",
+    apiBaseUrl: api.baseUrl,
+    commentMemoryDir,
+  };
+
+  const ordinary = await prepareReview(
+    consumer,
+    inputs,
+    target,
+    "fake-token",
+    commentMemory,
+  );
+  const explicitFalse = await prepareReview(
+    consumer,
+    inputs,
+    target,
+    "fake-token",
+    commentMemory,
+    { forceFull: false },
+  );
+  assert.equal(explicitFalse.forceFull, false);
+  assert.equal(
+    explicitFalse.repositoryReviewPrompt,
+    ordinary.repositoryReviewPrompt,
+  );
+  const forced = await prepareReview(
+    consumer,
+    inputs,
+    target,
+    "fake-token",
+    commentMemory,
+    { forceFull: true },
+  );
+  assert.equal(forced.forceFull, true);
+  assert.match(forced.repositoryReviewPrompt, /force-full: true/u);
+  assert.match(
+    forced.repositoryReviewPrompt,
+    /full three-dot merge-base\.\.head review/u,
+  );
+  assert.match(
+    forced.repositoryReviewPrompt,
+    /rebuild review memory.*fresh.*on completion/iu,
+  );
+  assert.match(
+    forced.repositoryReviewPrompt,
+    /leave prior memory untouched.*incomplete/iu,
+  );
+  assert.equal(forced.diffSummary, ordinary.diffSummary);
+  assert.equal(await readFile(statePath, "utf8"), `${stateBody}\n`);
+
+  await writeFile(statePath, "Mismatched prior memory\n");
+  await assert.rejects(
+    prepareReview(consumer, inputs, target, "fake-token", commentMemory, {
+      forceFull: true,
+    }),
+    /does not match any trusted/u,
+  );
+  assert.equal(await readFile(statePath, "utf8"), "Mismatched prior memory\n");
 });
 
 test("accepts clean prose mentioning gh-aw-comment-memory and trusted bot memory in fenced or legacy format", async (t) => {
