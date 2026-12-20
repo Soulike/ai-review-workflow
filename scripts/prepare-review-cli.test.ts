@@ -431,7 +431,7 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
   };
   const verified = await execute(
     process.execPath,
-    [verifyCommentMemoryEntrypoint],
+    [verifyCommentMemoryEntrypoint, "--comment-memory-dir", commentMemoryDir],
     {
       env: {
         ...env,
@@ -440,6 +440,7 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
     },
   );
   assert.match(verified.stdout, /Verified 1 comment-memory origin/u);
+  assert.equal(await readFile(statePath, "utf8"), stateBody);
   const { stdout } = await execute(
     process.execPath,
     [...args, "--trusted-bot-login", bot, "--force-full"],
