@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import test from "node:test";
 import { openUrl } from "./setup-app.ts";
 
@@ -6,29 +7,34 @@ test("browser adapter prints the destination and warns when the launcher exits u
   const url = "https://github.com/settings/apps/new";
   const output: string[] = [];
   const warnings: string[] = [];
-  let exit: ((code: number | null) => void) | undefined;
+  const child = new EventEmitter();
   await openUrl(url, {
-    platform: "linux",
     interactive: true,
     output: (message) => output.push(message),
     warn: (message) => warnings.push(message),
-    launch: () => ({
-      started: Promise.resolve(),
-      exited: new Promise((resolve) => {
-        exit = resolve;
-      }),
-      detach: () => {},
-    }),
+    opener: async () => child,
   });
   assert.deepEqual(output, [
     `Opening ${url} (open it manually if the browser does not launch).`,
   ]);
-  assert.ok(exit);
-  exit(3);
-  await Promise.resolve();
+  child.emit("exit", 3);
   assert.deepEqual(warnings, [
-    `Browser launcher wslview exited 3; open manually: ${url}`,
+    `Browser launcher exited 3; open manually: ${url}`,
   ]);
+});
+
+test("browser adapter warns with manual URL when opener rejects", async () => {
+  const url = "https://github.com/settings/apps/new";
+  const warnings: string[] = [];
+  await openUrl(url, {
+    interactive: true,
+    output: () => {},
+    warn: (message) => warnings.push(message),
+    opener: async () => {
+      throw new Error("no display");
+    },
+  });
+  assert.deepEqual(warnings, [`Could not open ${url}: no display`]);
 });
 
 test("noninteractive browser adapter prints the URL without starting a launcher", async () => {
@@ -36,16 +42,11 @@ test("noninteractive browser adapter prints the URL without starting a launcher"
   const output: string[] = [];
   let launches = 0;
   await openUrl(url, {
-    platform: "linux",
     interactive: false,
     output: (message) => output.push(message),
-    launch: () => {
+    opener: async () => {
       launches++;
-      return {
-        started: Promise.resolve(),
-        exited: Promise.resolve(0),
-        detach: () => {},
-      };
+      return new EventEmitter();
     },
   });
   assert.equal(launches, 0);

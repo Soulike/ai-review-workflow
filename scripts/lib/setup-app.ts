@@ -1,10 +1,17 @@
 import { spawn } from "node:child_process";
 import { createPrivateKey } from "node:crypto";
-import { mkdir, open } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, open, realpath } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { Writable, type Readable } from "node:stream";
-import { parseEnv } from "node:util";
+import { PassThrough, Writable, type Readable } from "node:stream";
+import {
+  CANCEL_SYMBOL,
+  confirm,
+  isCancel,
+  password,
+  text,
+} from "@clack/prompts";
+import { isWithin } from "./review-settings.ts";
 
 export const CENTRAL_REPOSITORY = "Soulike/ai-review-workflow";
 export const WORKER_NAME = "ai-review-webhook";
@@ -95,14 +102,116 @@ export function runCommand(
   });
 }
 
-export async function readAnswer(
-  input: Readable & {
-    isTTY?: boolean;
-    setRawMode?: (mode: boolean) => unknown;
-  },
+export type TerminalInput = Readable & {
+  isTTY?: boolean;
+  setRawMode?: (mode: boolean) => unknown;
+};
+
+async function runClackPrompt<T extends string | boolean>(
+  input: TerminalInput,
+  output: Writable,
+  run: (options: {
+    input: Readable;
+    output: Writable;
+    signal: AbortSignal;
+  }) => Promise<T | typeof CANCEL_SYMBOL>,
+): Promise<T> {
+  const eof = "Input ended before an answer was provided (EOF).";
+  if (input.readableEnded || input.destroyed) {
+    throw new Error(eof);
+  }
+  // Forward raw TTY bytes through a proxy so input stream errors abort cleanly
+  // instead of becoming uncaught EventEmitter errors on Clack's internal readline.
+  const proxy = Object.assign(new PassThrough(), {
+    isTTY: Boolean(input.isTTY),
+    setRawMode: (mode: boolean) => input.setRawMode?.(mode),
+  });
+  const controller = new AbortController();
+  let streamFailure: Error | undefined;
+  const onData = (chunk: Buffer | string) => {
+    proxy.write(chunk);
+  };
+  const onEnd = () => {
+    streamFailure ??= new Error(eof);
+    controller.abort();
+  };
+  const onError = (error: unknown) => {
+    streamFailure ??=
+      error instanceof Error
+        ? error
+        : new Error(`Input error: ${String(error)}`);
+    controller.abort();
+  };
+  input.on("data", onData);
+  input.once("end", onEnd);
+  input.once("close", onEnd);
+  input.once("error", onError);
+  try {
+    const value = await run({
+      input: proxy,
+      output,
+      signal: controller.signal,
+    });
+    if (streamFailure !== undefined) throw streamFailure;
+    if (value === CANCEL_SYMBOL || isCancel(value)) {
+      throw new Error("Setup cancelled before an answer was provided.");
+    }
+    return value;
+  } finally {
+    input.off("data", onData);
+    input.off("end", onEnd);
+    input.off("close", onEnd);
+    input.off("error", onError);
+    input.pause();
+    proxy.end();
+    if (input.isTTY) input.setRawMode?.(false);
+  }
+}
+
+async function readLineNonInteractive(
+  input: TerminalInput,
+  output: Writable,
+  message: string,
+): Promise<string> {
+  const eof = "Input ended before an answer was provided (EOF).";
+  output.write(`${message} `);
+  if (input.readableEnded || input.destroyed) {
+    throw new Error(eof);
+  }
+  const reader = createInterface({ input, output, terminal: false });
+  let settled = false;
+  const terminated = new Promise<never>((_resolve, reject) => {
+    reader.once("error", (error: unknown) => {
+      if (!settled) {
+        settled = true;
+        reject(
+          error instanceof Error
+            ? error
+            : new Error(`Input error: ${String(error)}`),
+        );
+      }
+    });
+    reader.once("close", () => {
+      if (!settled) {
+        settled = true;
+        reject(new Error(eof));
+      }
+    });
+  });
+  try {
+    const answer = await Promise.race([reader.question(""), terminated]);
+    settled = true;
+    return answer;
+  } finally {
+    settled = true;
+    reader.close();
+  }
+}
+
+export async function askPrompt(
+  input: TerminalInput,
   output: Writable & { columns?: number; isTTY?: boolean },
   options: Parameters<WizardHost["ask"]>[0],
-  terminal: boolean,
 ): Promise<string> {
   const suffix =
     options.current !== undefined && options.current !== ""
@@ -110,40 +219,31 @@ export async function readAnswer(
       : options.suggestion !== undefined
         ? " [Enter uses detected account]"
         : "";
-  output.write(`${options.prompt}${suffix} `);
-  const readerOutput = options.secret
-    ? Object.assign(
-        new Writable({
-          write(_chunk, _encoding, callback) {
-            callback();
-          },
-        }),
-        { columns: 80 },
-      )
-    : output;
-  const reader = createInterface({ input, output: readerOutput, terminal });
-  let answered = false;
-  const eof = "Input ended before an answer was provided (EOF).";
-  const closed = new Promise<never>((_resolve, reject) => {
-    reader.once("close", () => {
-      if (!answered) reject(new Error(eof));
-    });
-  });
-  try {
-    // A reused stream does not replay its end when another interface starts.
-    const answer = await Promise.race([
-      input.readableEnded
-        ? Promise.reject(new Error(eof))
-        : reader.question(""),
-      closed,
-    ]);
-    answered = true;
-    return answer;
-  } finally {
-    answered = true;
-    reader.close();
-    if (options.secret && terminal) output.write("\n");
+  const message = `${options.prompt}${suffix}`;
+  if (input.isTTY) {
+    return runClackPrompt(input, output, (io) =>
+      options.secret ? password({ message, ...io }) : text({ message, ...io }),
+    );
   }
+  return readLineNonInteractive(input, output, message);
+}
+
+export async function askConfirm(
+  input: TerminalInput,
+  output: Writable & { columns?: number; isTTY?: boolean },
+  message: string,
+): Promise<boolean> {
+  if (input.isTTY) {
+    return runClackPrompt(input, output, (io) =>
+      confirm({ message, initialValue: false, ...io }),
+    );
+  }
+  const answer = await readLineNonInteractive(
+    input,
+    output,
+    `${message} [y/N]`,
+  );
+  return /^[yY]/u.test(answer);
 }
 
 const stages = [
@@ -163,24 +263,6 @@ const stages = [
 
 function failure(message: string): never {
   throw new Error(message);
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-function stateValue(value: string): string {
-  if (value.startsWith("'") && value.endsWith("'")) {
-    return value.slice(1, -1).replaceAll("'\\''", "'");
-  }
-  if (value.startsWith('"') && value.endsWith('"')) {
-    return parseEnv(`VALUE=${value}`).VALUE ?? "";
-  }
-  return value;
-}
-
-function stateLines(content: string): string[] {
-  return content === "" ? [] : content.split("\n");
 }
 
 async function writeState(file: string, content: string): Promise<void> {
@@ -218,10 +300,25 @@ export async function createStateStore(path: string): Promise<SetupState> {
   }
 
   const values = new Map<string, string>();
-  for (const line of stateLines(content)) {
-    const match = /^([A-Z][A-Z0-9_]*)=(.*)$/u.exec(line);
-    if (match?.[1] && match[2] !== undefined) {
-      values.set(match[1], stateValue(match[2]));
+  const trimmed = content.trim();
+  if (trimmed !== "") {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      failure(`Invalid setup state JSON: ${path}`);
+    }
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      failure(`Invalid setup state JSON object: ${path}`);
+    }
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === "string") {
+        values.set(key, value);
+      }
     }
   }
 
@@ -229,14 +326,9 @@ export async function createStateStore(path: string): Promise<SetupState> {
     path,
     get: (key) => values.get(key),
     set: async (key, value) => {
-      const lines = stateLines(content).filter(
-        (line) => !line.startsWith(`${key}=`),
-      );
-      if (lines.at(-1) === "") lines.pop();
-      lines.push(`${key}=${shellQuote(value)}`, "");
-      content = lines.join("\n");
-      await writeState(path, content);
       values.set(key, value);
+      const serialized = `${JSON.stringify(Object.fromEntries(values), null, 2)}\n`;
+      await writeState(path, serialized);
     },
   };
 }
@@ -306,6 +398,19 @@ function cloudflareAccount(stdout: string): string | undefined {
   return typeof account.id === "string" && account.id !== ""
     ? account.id
     : undefined;
+}
+
+async function isIgnoredStatePath(
+  root: string,
+  statePath: string,
+): Promise<boolean> {
+  try {
+    const ignoredCacheReal = await realpath(resolve(root, ".cache"));
+    const stateDirReal = await realpath(dirname(resolve(root, statePath)));
+    return isWithin(ignoredCacheReal, stateDirReal);
+  } catch {
+    return false;
+  }
 }
 
 function missingCommand(error: unknown): boolean {
@@ -398,10 +503,15 @@ export async function runSetupWizard(
   }
 
   function wrangler(args: string[], input?: string): Promise<CommandResult> {
+    const workerDir = join(root, "worker");
     return host.run(
-      "pnpm",
-      ["--dir", join(root, "worker"), "exec", "wrangler", ...args],
+      process.execPath,
+      [
+        join(workerDir, "node_modules", "wrangler", "bin", "wrangler.js"),
+        ...args,
+      ],
       {
+        cwd: workerDir,
         ...(input === undefined ? {} : { input }),
         env: {
           CLOUDFLARE_ACCOUNT_ID: state.get("CLOUDFLARE_ACCOUNT_ID") ?? "",
@@ -411,9 +521,13 @@ export async function runSetupWizard(
     );
   }
 
+  const guaranteedIgnored = await isIgnoredStatePath(root, state.path);
+
   host.say("Private GitHub App provisioning (human owner only).");
   host.say(
-    `Values are kept in ${state.path} (ignored, private); remove it after setup if undesired.`,
+    guaranteedIgnored
+      ? `Values are kept in ${state.path} (git-ignored, private); remove it after setup if undesired.`
+      : `Warning: values are kept in custom path ${state.path} (private, not guaranteed to be git-ignored); keep it out of Git and remove it after setup.`,
   );
 
   stage();

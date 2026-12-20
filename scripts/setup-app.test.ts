@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import {
   chmod,
+  mkdir,
   mkdtemp,
   readFile,
   rm,
@@ -14,8 +15,8 @@ import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import {
+  askPrompt,
   createStateStore,
-  readAnswer,
   runCommand,
   runSetupWizard,
   type WizardHost,
@@ -35,13 +36,17 @@ async function read(file: string): Promise<string> {
 async function fixture(t: test.TestContext) {
   const directory = await mkdtemp(join(tmpdir(), "ai-review-setup-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const state = await createStateStore(join(directory, "values.env"));
+  const cacheDir = join(directory, ".cache", "ai-review-provisioning");
+  await mkdir(cacheDir, { recursive: true });
+  const state = await createStateStore(join(cacheDir, "state.json"));
   const calls: Array<{
     command: string;
     args: string[];
     input: string | undefined;
     env: NodeJS.ProcessEnv | undefined;
+    cwd: string | undefined;
   }> = [];
+  const messages: string[] = [];
   const prompts: Array<{
     key: string;
     secret: boolean;
@@ -62,7 +67,9 @@ async function fixture(t: test.TestContext) {
     DEEPSEEK_API_KEY: "deepseek-key",
   };
   const host: WizardHost = {
-    say: () => {},
+    say: (message) => {
+      messages.push(message);
+    },
     step: () => {},
     stage: (_index, _total, title) => {
       stages.push(title);
@@ -82,6 +89,7 @@ async function fixture(t: test.TestContext) {
         args,
         input: options?.input,
         env: options?.env,
+        cwd: options?.cwd,
       });
       if (command === "cf" && args[0] === "auth") {
         return {
@@ -95,7 +103,17 @@ async function fixture(t: test.TestContext) {
       return { stdout: "", stderr: "" };
     },
   };
-  return { directory, state, host, calls, prompts, stages, urls, answers };
+  return {
+    directory,
+    state,
+    host,
+    calls,
+    messages,
+    prompts,
+    stages,
+    urls,
+    answers,
+  };
 }
 
 test("App wizard maps hidden secrets and public variables to their owning surfaces", async () => {
@@ -136,9 +154,10 @@ test("App wizard maps hidden secrets and public variables to their owning surfac
   assert.match(github, /const CENTRAL_REF = "main"/u);
 });
 
-test("wizard runs ordered stages and uses cf for accounts and Wrangler for safe Worker writes", async (t) => {
-  const { host, state, calls, prompts, stages, urls } = await fixture(t);
-  const result = await runSetupWizard(host, state);
+test("wizard runs ordered stages and invokes pinned Wrangler directly through Node", async (t) => {
+  const { directory, host, state, calls, messages, prompts, stages, urls } =
+    await fixture(t);
+  const result = await runSetupWizard(host, state, { root: directory });
 
   assert.deepEqual(stages, [
     "Prerequisites: owner and public pilot",
@@ -155,6 +174,9 @@ test("wizard runs ordered stages and uses cf for accounts and Wrangler for safe 
     "Verify: webhook delivery and pilot review gate",
   ]);
   assert.deepEqual(result.skipped, []);
+  assert.ok(
+    messages.some((message) => message.includes("(git-ignored, private)")),
+  );
   assert.ok(urls.some((url) => url === "https://github.com/settings/apps/new"));
   assert.ok(urls.some((url) => url === "https://github.com/Soulike/pilot"));
   assert.deepEqual(
@@ -175,14 +197,24 @@ test("wizard runs ordered stages and uses cf for accounts and Wrangler for safe 
       args: ["auth", "whoami", "--json"],
       input: undefined,
       env: undefined,
+      cwd: undefined,
     },
   );
-  const wrangler = calls.filter(({ command }) => command === "pnpm");
+  const wranglerBin = join(
+    directory,
+    "worker",
+    "node_modules",
+    "wrangler",
+    "bin",
+    "wrangler.js",
+  );
+  const wrangler = calls.filter(({ command }) => command === process.execPath);
   assert.deepEqual(
-    wrangler.map(({ args }) => args.slice(4)),
+    wrangler.map(({ args }) => args),
     [
-      ["deploy"],
+      [wranglerBin, "deploy"],
       [
+        wranglerBin,
         "deploy",
         "--keep-vars",
         "--var",
@@ -190,7 +222,7 @@ test("wizard runs ordered stages and uses cf for accounts and Wrangler for safe 
         "--var",
         "AI_REVIEW_APP_SLUG:ai-review",
       ],
-      ["secret", "bulk"],
+      [wranglerBin, "secret", "bulk"],
     ],
   );
   assert.deepEqual(JSON.parse(wrangler[2]?.input ?? "{}"), {
@@ -198,6 +230,7 @@ test("wizard runs ordered stages and uses cf for accounts and Wrangler for safe 
     GITHUB_WEBHOOK_SECRET: "webhook-secret",
   });
   for (const call of wrangler) {
+    assert.equal(call.cwd, join(directory, "worker"));
     assert.equal(call.env?.CLOUDFLARE_ACCOUNT_ID, "account-id");
     assert.equal(call.env?.CLOUDFLARE_API_TOKEN, "cloudflare-token");
   }
@@ -216,19 +249,18 @@ test("wizard runs ordered stages and uses cf for accounts and Wrangler for safe 
   );
 });
 
-test("wizard preserves Bash state quoting and hardens private state before writing", async (t) => {
-  const { directory } = await fixture(t);
-  const file = join(directory, "existing.env");
+test("wizard hardens JSON state permissions and warns when state path is outside .cache", async (t) => {
+  const { directory, host } = await fixture(t);
+  const file = join(directory, "values.json");
   await writeFile(
     file,
-    "OTHER='keep'\nPILOT_REPOSITORY='Soulike/pilot'\nVALUE='a'\\''b'\n",
+    JSON.stringify({ PILOT_REPOSITORY: "Soulike/pilot", VALUE: "a'b" }),
   );
   await chmod(file, 0o644);
   const state = await createStateStore(file);
   assert.equal(state.get("VALUE"), "a'b");
   assert.equal(state.get("PILOT_REPOSITORY"), "Soulike/pilot");
   await state.set("GITHUB_WEBHOOK_SECRET", "secret'with quote");
-  assert.equal((await readFile(file, "utf8")).includes("OTHER='keep'"), true);
   assert.equal(
     (await createStateStore(file)).get("GITHUB_WEBHOOK_SECRET"),
     "secret'with quote",
@@ -236,6 +268,23 @@ test("wizard preserves Bash state quoting and hardens private state before writi
   if (process.platform !== "win32") {
     assert.equal((await stat(file)).mode & 0o777, 0o600);
   }
+  const messages: string[] = [];
+  const warningHost: WizardHost = {
+    ...host,
+    say: (message) => {
+      messages.push(message);
+    },
+  };
+  await runSetupWizard(warningHost, state, { root: directory });
+  assert.ok(
+    messages.some((message) =>
+      message.includes("not guaranteed to be git-ignored"),
+    ),
+  );
+  assert.equal(
+    messages.some((message) => message.includes("(git-ignored, private)")),
+    false,
+  );
 });
 
 test("wizard fails closed for invalid pilot, PEM, or missing search credentials", async (t) => {
@@ -282,7 +331,7 @@ test("wizard continues with manual account selection when cf is unavailable", as
   const result = await runSetupWizard(host, state);
   assert.deepEqual(result.skipped, []);
   assert.equal(state.get("CLOUDFLARE_ACCOUNT_ID"), "manual-account");
-  assert.ok(calls.some(({ command }) => command === "pnpm"));
+  assert.ok(calls.some(({ command }) => command === process.execPath));
 });
 
 test("wizard reports failed optional writes without claiming completion", async (t) => {
@@ -332,72 +381,70 @@ test("wizard command boundary passes secrets through stdin without shell expansi
   );
 });
 
-test("terminal secret input is hidden while public input remains visible", async () => {
-  async function answer(secret: boolean, value: string): Promise<string> {
-    const input = Object.assign(new PassThrough(), {
-      isTTY: true,
-      setRawMode: () => {},
-    });
-    const output = Object.assign(new PassThrough(), { columns: 80 });
-    let displayed = "";
-    output.setEncoding("utf8").on("data", (chunk: string) => {
-      displayed += chunk;
-    });
-    const pending = readAnswer(
-      input,
-      output,
-      {
-        key: "VALUE",
-        prompt: "Value:",
-        secret,
-        current: undefined,
-        suggestion: undefined,
-      },
-      true,
-    );
-    input.write(`${value}\n`);
-    assert.equal(await pending, value);
-    input.end();
-    return displayed;
-  }
-
-  assert.doesNotMatch(await answer(true, "private-value"), /private-value/u);
-  assert.match(await answer(false, "public-value"), /public-value/u);
-});
-
-test("unanswered input EOF rejects instead of leaving the wizard pending", async () => {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const pending = readAnswer(
-    input,
-    output,
-    {
-      key: "VALUE",
-      prompt: "Value:",
-      secret: false,
-      current: undefined,
-      suggestion: undefined,
+test("TTY secret input enables raw mode and stays hidden even when stdout is redirected", async () => {
+  const rawModes: boolean[] = [];
+  const input = Object.assign(new PassThrough(), {
+    isTTY: true,
+    setRawMode: (mode: boolean) => {
+      rawModes.push(mode);
     },
-    false,
-  );
-  input.end();
-  const outcome = await Promise.race([
-    pending.then(
-      () => "answered",
-      (error: unknown) => error,
-    ),
-    new Promise<string>((resolve) => setImmediate(() => resolve("pending"))),
-  ]);
-  assert.ok(
-    outcome instanceof Error,
-    `Expected EOF rejection; got ${String(outcome)}`,
-  );
-  assert.match(outcome.message, /input ended|end of input|EOF/iu);
+  });
+  const output = Object.assign(new PassThrough(), {
+    isTTY: false,
+    columns: 80,
+  });
+  let displayed = "";
+  output.setEncoding("utf8").on("data", (chunk: string) => {
+    displayed += chunk;
+  });
+  const pending = askPrompt(input, output, {
+    key: "VALUE",
+    prompt: "Secret:",
+    secret: true,
+    current: undefined,
+    suggestion: undefined,
+  });
+  input.write("private-value\r");
+  assert.equal(await pending, "private-value");
+  assert.doesNotMatch(displayed, /private-value/u);
+  assert.ok(rawModes.includes(true));
+  assert.equal(rawModes.at(-1), false);
 });
 
-test("input that ends between prompts rejects the next answer", async () => {
-  const input = new PassThrough();
-  const output = new PassThrough();
+test("input stream errors reject pending prompts and restore raw mode", async () => {
+  const rawModes: boolean[] = [];
+  const ttyInput = Object.assign(new PassThrough(), {
+    isTTY: true,
+    setRawMode: (mode: boolean) => {
+      rawModes.push(mode);
+    },
+  });
+  const ttyOutput = Object.assign(new PassThrough(), { columns: 80 });
+  const ttyPending = askPrompt(ttyInput, ttyOutput, {
+    key: "VALUE",
+    prompt: "Secret:",
+    secret: true,
+    current: undefined,
+    suggestion: undefined,
+  });
+  ttyInput.emit("error", new Error("tty read failure"));
+  await assert.rejects(ttyPending, /tty read failure/u);
+  assert.equal(rawModes.at(-1), false);
+
+  const pipedInput = new PassThrough();
+  const pipedOutput = new PassThrough();
+  const pipedPending = askPrompt(pipedInput, pipedOutput, {
+    key: "VALUE",
+    prompt: "Value:",
+    secret: false,
+    current: undefined,
+    suggestion: undefined,
+  });
+  pipedInput.emit("error", new Error("pipe read failure"));
+  await assert.rejects(pipedPending, /pipe read failure/u);
+});
+
+test("unanswered input EOF and between-prompt EOF reject instead of leaving the wizard pending", async () => {
   const options = {
     key: "VALUE",
     prompt: "Value:",
@@ -405,49 +452,43 @@ test("input that ends between prompts rejects the next answer", async () => {
     current: undefined,
     suggestion: undefined,
   };
-  const first = readAnswer(input, output, options, false);
-  input.write("first\n");
+
+  const immediateInput = new PassThrough();
+  const immediatePending = askPrompt(
+    immediateInput,
+    new PassThrough(),
+    options,
+  );
+  immediateInput.end();
+  await assert.rejects(immediatePending, /input ended|end of input|EOF/iu);
+
+  const sequentialInput = new PassThrough();
+  const sequentialOutput = new PassThrough();
+  const first = askPrompt(sequentialInput, sequentialOutput, options);
+  sequentialInput.write("first\n");
   assert.equal(await first, "first");
 
-  const ended = new Promise<void>((resolve) => input.once("end", resolve));
-  input.end();
-  input.resume();
-  await ended;
-  assert.equal(input.readableEnded, true);
-
-  const pending = readAnswer(input, output, options, false);
-  const outcome = await Promise.race([
-    pending.then(
-      () => "answered",
-      (error: unknown) => error,
-    ),
-    new Promise<string>((resolve) => setImmediate(() => resolve("pending"))),
-  ]);
-  assert.ok(
-    outcome instanceof Error,
-    `Expected EOF rejection; got ${String(outcome)}`,
+  const ended = new Promise<void>((resolve) =>
+    sequentialInput.once("end", resolve),
   );
-  assert.match(outcome.message, /input ended|end of input|EOF/iu);
+  sequentialInput.end();
+  sequentialInput.resume();
+  await ended;
+  assert.equal(sequentialInput.readableEnded, true);
+
+  await assert.rejects(
+    askPrompt(sequentialInput, sequentialOutput, options),
+    /input ended|end of input|EOF/iu,
+  );
 });
 
 test("wizard CLI exits unsuccessfully when stdin ends before an answer", async (t) => {
   const { directory } = await fixture(t);
-  const launcher = join(
-    directory,
-    process.platform === "win32"
-      ? "rundll32.cmd"
-      : process.platform === "darwin"
-        ? "open"
-        : "wslview",
-  );
-  await writeFile(launcher, "#!/usr/bin/env node\nprocess.exit(0);\n");
-  await chmod(launcher, 0o755);
   const result = spawnSync(process.execPath, ["scripts/setup-app.ts"], {
     cwd: new URL("../", import.meta.url),
     env: {
       ...process.env,
-      PATH: `${directory}${process.platform === "win32" ? ";" : ":"}${dirname(process.execPath)}`,
-      ENV_FILE: join(directory, "cli.env"),
+      ENV_FILE: join(directory, "cli.json"),
     },
     input: "",
     encoding: "utf8",
@@ -468,7 +509,7 @@ test(
       env: {
         ...process.env,
         PATH: `${directory}${process.platform === "win32" ? ";" : ":"}${dirname(process.execPath)}`,
-        ENV_FILE: join(directory, "cli.env"),
+        ENV_FILE: join(directory, "cli.json"),
       },
       stdio: ["pipe", "pipe", "pipe"],
     });

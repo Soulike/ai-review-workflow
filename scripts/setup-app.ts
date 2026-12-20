@@ -1,10 +1,11 @@
-import { spawn } from "node:child_process";
 import { chmod, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import open from "open";
 import {
+  askConfirm,
+  askPrompt,
   createStateStore,
-  readAnswer,
   runCommand,
   runSetupWizard,
   type WizardHost,
@@ -12,39 +13,24 @@ import {
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-export interface BrowserLaunch {
-  started: Promise<void>;
-  exited: Promise<number | null>;
-  detach(): void;
-}
-
-function launchBrowser(executable: string, args: string[]): BrowserLaunch {
-  const child = spawn(executable, args, { detached: true, stdio: "ignore" });
-  return {
-    started: new Promise<void>((resolve, reject) => {
-      child.once("error", reject);
-      child.once("spawn", resolve);
-    }),
-    exited: new Promise<number | null>((resolve) => {
-      child.once("error", () => resolve(null));
-      child.once("exit", resolve);
-    }),
-    detach: () => child.unref(),
-  };
+export interface BrowserProcess {
+  once(event: "error", listener: (error: Error) => void): unknown;
+  once(
+    event: "exit",
+    listener: (code: number | null, signal: NodeJS.Signals | null) => void,
+  ): unknown;
 }
 
 export async function openUrl(
   url: string,
   options: {
-    platform?: NodeJS.Platform;
     interactive?: boolean;
-    launch?: (executable: string, args: string[]) => BrowserLaunch;
+    opener?: (target: string) => Promise<BrowserProcess>;
     output?: (message: string) => void;
     warn?: (message: string) => void;
   } = {},
 ): Promise<void> {
-  const platform = options.platform ?? process.platform;
-  const launch = options.launch ?? launchBrowser;
+  const opener = options.opener ?? open;
   const output = options.output ?? console.log;
   const warn = options.warn ?? console.warn;
   const interactive =
@@ -54,43 +40,23 @@ export async function openUrl(
     return;
   }
   output(`Opening ${url} (open it manually if the browser does not launch).`);
-  const candidates =
-    platform === "darwin"
-      ? [["open", url]]
-      : platform === "win32"
-        ? [["rundll32", "url.dll,FileProtocolHandler", url]]
-        : [
-            ["wslview", url],
-            ["xdg-open", url],
-          ];
-  for (const [executable, ...args] of candidates) {
-    if (executable === undefined) continue;
-    try {
-      const browser = launch(executable, args);
-      await browser.started;
-      browser.detach();
-      void browser.exited.then((code) => {
-        if (code !== 0) {
-          warn(
-            `Browser launcher ${executable} exited ${code ?? "without a status"}; open manually: ${url}`,
-          );
-        }
-      });
-      return;
-    } catch (error) {
-      if (!(
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "ENOENT"
-      )) {
+  try {
+    const child = await opener(url);
+    child.once("error", (error: Error) => {
+      warn(`Could not open ${url}: ${error.message}`);
+    });
+    child.once("exit", (code: number | null) => {
+      if (code !== 0) {
         warn(
-          `Could not open ${url}: ${error instanceof Error ? error.message : String(error)}`,
+          `Browser launcher exited ${code ?? "without a status"}; open manually: ${url}`,
         );
-        return;
       }
-    }
+    });
+  } catch (error) {
+    warn(
+      `Could not open ${url}: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
-  warn(`Could not open a browser; visit ${url}`);
 }
 
 const host: WizardHost = {
@@ -99,28 +65,8 @@ const host: WizardHost = {
   stage: (index, total, title) =>
     console.log(`\n▸ Stage ${index}/${total} · ${title}`),
   open: openUrl,
-  ask: (options) =>
-    readAnswer(
-      process.stdin,
-      process.stdout,
-      options,
-      Boolean(process.stdin.isTTY && process.stdout.isTTY),
-    ),
-  confirm: async (message) => {
-    const answer = await readAnswer(
-      process.stdin,
-      process.stdout,
-      {
-        key: "CONFIRM",
-        prompt: `${message} [y/N]`,
-        secret: false,
-        current: undefined,
-        suggestion: undefined,
-      },
-      Boolean(process.stdin.isTTY && process.stdout.isTTY),
-    );
-    return /^[yY]/u.test(answer);
-  },
+  ask: (options) => askPrompt(process.stdin, process.stdout, options),
+  confirm: (message) => askConfirm(process.stdin, process.stdout, message),
   readFile: (path) => readFile(path, "utf8"),
   run: (executable, args, options) =>
     runCommand(executable, args, { cwd: root, ...options }),
@@ -133,13 +79,16 @@ async function main(): Promise<void> {
     );
     return;
   }
+  const defaultPath = join(
+    root,
+    ".cache",
+    "ai-review-provisioning",
+    "state.json",
+  );
+  const configured = process.env.SETUP_STATE_FILE ?? process.env.ENV_FILE;
   const statePath =
-    process.env.ENV_FILE && process.env.ENV_FILE !== ".env"
-      ? process.env.ENV_FILE
-      : join(root, ".cache", "ai-review-provisioning", "values.env");
-  if (
-    statePath === join(root, ".cache", "ai-review-provisioning", "values.env")
-  ) {
+    configured && configured.trim() !== "" ? configured : defaultPath;
+  if (statePath === defaultPath) {
     await mkdir(join(root, ".cache", "ai-review-provisioning"), {
       recursive: true,
       mode: 0o700,
