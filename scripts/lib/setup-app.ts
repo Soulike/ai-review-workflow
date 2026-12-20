@@ -2,8 +2,7 @@ import { spawn } from "node:child_process";
 import { createPrivateKey } from "node:crypto";
 import { mkdir, open, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { createInterface } from "node:readline/promises";
-import { PassThrough, Writable, type Readable } from "node:stream";
+import { PassThrough, type Readable, type Writable } from "node:stream";
 import {
   CANCEL_SYMBOL,
   confirm,
@@ -116,14 +115,15 @@ async function runClackPrompt<T extends string | boolean>(
     signal: AbortSignal;
   }) => Promise<T | typeof CANCEL_SYMBOL>,
 ): Promise<T> {
-  const eof = "Input ended before an answer was provided (EOF).";
-  if (input.readableEnded || input.destroyed) {
-    throw new Error(eof);
+  if (!input.isTTY || input.readableEnded || input.destroyed) {
+    throw new Error(
+      input.isTTY
+        ? "Input ended before an answer was provided (EOF)."
+        : "Interactive terminal required; stdin is not a TTY (EOF).",
+    );
   }
-  // Forward raw TTY bytes through a proxy so input stream errors abort cleanly
-  // instead of becoming uncaught EventEmitter errors on Clack's internal readline.
   const proxy = Object.assign(new PassThrough(), {
-    isTTY: Boolean(input.isTTY),
+    isTTY: true,
     setRawMode: (mode: boolean) => input.setRawMode?.(mode),
   });
   const controller = new AbortController();
@@ -132,7 +132,9 @@ async function runClackPrompt<T extends string | boolean>(
     proxy.write(chunk);
   };
   const onEnd = () => {
-    streamFailure ??= new Error(eof);
+    streamFailure ??= new Error(
+      "Input ended before an answer was provided (EOF).",
+    );
     controller.abort();
   };
   const onError = (error: unknown) => {
@@ -164,53 +166,13 @@ async function runClackPrompt<T extends string | boolean>(
     input.off("error", onError);
     input.pause();
     proxy.end();
-    if (input.isTTY) input.setRawMode?.(false);
-  }
-}
-
-async function readLineNonInteractive(
-  input: TerminalInput,
-  output: Writable,
-  message: string,
-): Promise<string> {
-  const eof = "Input ended before an answer was provided (EOF).";
-  output.write(`${message} `);
-  if (input.readableEnded || input.destroyed) {
-    throw new Error(eof);
-  }
-  const reader = createInterface({ input, output, terminal: false });
-  let settled = false;
-  const terminated = new Promise<never>((_resolve, reject) => {
-    reader.once("error", (error: unknown) => {
-      if (!settled) {
-        settled = true;
-        reject(
-          error instanceof Error
-            ? error
-            : new Error(`Input error: ${String(error)}`),
-        );
-      }
-    });
-    reader.once("close", () => {
-      if (!settled) {
-        settled = true;
-        reject(new Error(eof));
-      }
-    });
-  });
-  try {
-    const answer = await Promise.race([reader.question(""), terminated]);
-    settled = true;
-    return answer;
-  } finally {
-    settled = true;
-    reader.close();
+    input.setRawMode?.(false);
   }
 }
 
 export async function askPrompt(
   input: TerminalInput,
-  output: Writable & { columns?: number; isTTY?: boolean },
+  output: Writable,
   options: Parameters<WizardHost["ask"]>[0],
 ): Promise<string> {
   const suffix =
@@ -220,30 +182,19 @@ export async function askPrompt(
         ? " [Enter uses detected account]"
         : "";
   const message = `${options.prompt}${suffix}`;
-  if (input.isTTY) {
-    return runClackPrompt(input, output, (io) =>
-      options.secret ? password({ message, ...io }) : text({ message, ...io }),
-    );
-  }
-  return readLineNonInteractive(input, output, message);
+  return runClackPrompt(input, output, (io) =>
+    options.secret ? password({ message, ...io }) : text({ message, ...io }),
+  );
 }
 
 export async function askConfirm(
   input: TerminalInput,
-  output: Writable & { columns?: number; isTTY?: boolean },
+  output: Writable,
   message: string,
 ): Promise<boolean> {
-  if (input.isTTY) {
-    return runClackPrompt(input, output, (io) =>
-      confirm({ message, initialValue: false, ...io }),
-    );
-  }
-  const answer = await readLineNonInteractive(
-    input,
-    output,
-    `${message} [y/N]`,
+  return runClackPrompt(input, output, (io) =>
+    confirm({ message, initialValue: false, ...io }),
   );
-  return /^[yY]/u.test(answer);
 }
 
 const stages = [

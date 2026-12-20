@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import {
   chmod,
@@ -11,7 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import {
@@ -249,33 +249,27 @@ test("wizard runs ordered stages and invokes pinned Wrangler directly through No
   );
 });
 
-test("wizard hardens JSON state permissions and warns when state path is outside .cache", async (t) => {
+test("wizard hardens state file permissions and warns when state path is outside .cache", async (t) => {
   const { directory, host } = await fixture(t);
-  const file = join(directory, "values.json");
-  await writeFile(
-    file,
-    JSON.stringify({ PILOT_REPOSITORY: "Soulike/pilot", VALUE: "a'b" }),
-  );
+  const file = join(directory, "custom-state.json");
+  await writeFile(file, JSON.stringify({ PILOT_REPOSITORY: "Soulike/pilot" }));
   await chmod(file, 0o644);
   const state = await createStateStore(file);
-  assert.equal(state.get("VALUE"), "a'b");
-  assert.equal(state.get("PILOT_REPOSITORY"), "Soulike/pilot");
-  await state.set("GITHUB_WEBHOOK_SECRET", "secret'with quote");
-  assert.equal(
-    (await createStateStore(file)).get("GITHUB_WEBHOOK_SECRET"),
-    "secret'with quote",
-  );
+  await state.set("GITHUB_WEBHOOK_SECRET", "webhook-secret");
   if (process.platform !== "win32") {
     assert.equal((await stat(file)).mode & 0o777, 0o600);
   }
   const messages: string[] = [];
-  const warningHost: WizardHost = {
-    ...host,
-    say: (message) => {
-      messages.push(message);
+  await runSetupWizard(
+    {
+      ...host,
+      say: (message) => {
+        messages.push(message);
+      },
     },
-  };
-  await runSetupWizard(warningHost, state, { root: directory });
+    state,
+    { root: directory },
+  );
   assert.ok(
     messages.some((message) =>
       message.includes("not guaranteed to be git-ignored"),
@@ -381,108 +375,62 @@ test("wizard command boundary passes secrets through stdin without shell expansi
   );
 });
 
-test("TTY secret input enables raw mode and stays hidden even when stdout is redirected", async () => {
-  const rawModes: boolean[] = [];
-  const input = Object.assign(new PassThrough(), {
-    isTTY: true,
-    setRawMode: (mode: boolean) => {
-      rawModes.push(mode);
-    },
-  });
-  const output = Object.assign(new PassThrough(), {
-    isTTY: false,
-    columns: 80,
-  });
-  let displayed = "";
-  output.setEncoding("utf8").on("data", (chunk: string) => {
-    displayed += chunk;
-  });
-  const pending = askPrompt(input, output, {
-    key: "VALUE",
-    prompt: "Secret:",
-    secret: true,
-    current: undefined,
-    suggestion: undefined,
-  });
-  input.write("private-value\r");
-  assert.equal(await pending, "private-value");
-  assert.doesNotMatch(displayed, /private-value/u);
-  assert.ok(rawModes.includes(true));
-  assert.equal(rawModes.at(-1), false);
-});
-
-test("input stream errors reject pending prompts and restore raw mode", async () => {
-  const rawModes: boolean[] = [];
-  const ttyInput = Object.assign(new PassThrough(), {
-    isTTY: true,
-    setRawMode: (mode: boolean) => {
-      rawModes.push(mode);
-    },
-  });
-  const ttyOutput = Object.assign(new PassThrough(), { columns: 80 });
-  const ttyPending = askPrompt(ttyInput, ttyOutput, {
-    key: "VALUE",
-    prompt: "Secret:",
-    secret: true,
-    current: undefined,
-    suggestion: undefined,
-  });
-  ttyInput.emit("error", new Error("tty read failure"));
-  await assert.rejects(ttyPending, /tty read failure/u);
-  assert.equal(rawModes.at(-1), false);
-
-  const pipedInput = new PassThrough();
-  const pipedOutput = new PassThrough();
-  const pipedPending = askPrompt(pipedInput, pipedOutput, {
-    key: "VALUE",
-    prompt: "Value:",
-    secret: false,
-    current: undefined,
-    suggestion: undefined,
-  });
-  pipedInput.emit("error", new Error("pipe read failure"));
-  await assert.rejects(pipedPending, /pipe read failure/u);
-});
-
-test("unanswered input EOF and between-prompt EOF reject instead of leaving the wizard pending", async () => {
+test("prompt seam keeps TTY secrets hidden when stdout is piped and rejects EOF or stream errors with raw-mode cleanup", async () => {
   const options = {
     key: "VALUE",
-    prompt: "Value:",
-    secret: false,
+    prompt: "Secret:",
+    secret: true,
     current: undefined,
     suggestion: undefined,
   };
+  const makeTty = () => {
+    const rawModes: boolean[] = [];
+    const input = Object.assign(new PassThrough(), {
+      isTTY: true,
+      setRawMode: (mode: boolean) => {
+        rawModes.push(mode);
+      },
+    });
+    const output = Object.assign(new PassThrough(), {
+      isTTY: false,
+      columns: 80,
+    });
+    return { input, output, rawModes };
+  };
 
-  const immediateInput = new PassThrough();
-  const immediatePending = askPrompt(
-    immediateInput,
-    new PassThrough(),
-    options,
-  );
-  immediateInput.end();
-  await assert.rejects(immediatePending, /input ended|end of input|EOF/iu);
+  // Secret prompt wires password() even when stdout is redirected (non-TTY).
+  const secretCase = makeTty();
+  let displayed = "";
+  secretCase.output.setEncoding("utf8").on("data", (chunk: string) => {
+    displayed += chunk;
+  });
+  const pending = askPrompt(secretCase.input, secretCase.output, options);
+  secretCase.input.write("private-value\r");
+  assert.equal(await pending, "private-value");
+  assert.doesNotMatch(displayed, /private-value/u);
+  assert.equal(secretCase.rawModes.at(-1), false);
 
-  const sequentialInput = new PassThrough();
-  const sequentialOutput = new PassThrough();
-  const first = askPrompt(sequentialInput, sequentialOutput, options);
-  sequentialInput.write("first\n");
-  assert.equal(await first, "first");
-
+  // Between-prompt EOF on an already-ended TTY stream rejects immediately.
   const ended = new Promise<void>((resolve) =>
-    sequentialInput.once("end", resolve),
+    secretCase.input.once("end", resolve),
   );
-  sequentialInput.end();
-  sequentialInput.resume();
+  secretCase.input.end();
+  secretCase.input.resume();
   await ended;
-  assert.equal(sequentialInput.readableEnded, true);
-
   await assert.rejects(
-    askPrompt(sequentialInput, sequentialOutput, options),
-    /input ended|end of input|EOF/iu,
+    askPrompt(secretCase.input, secretCase.output, options),
+    /EOF/iu,
   );
+
+  // Stream error aborts cleanly and restores raw mode without crashing.
+  const errCase = makeTty();
+  const errPending = askPrompt(errCase.input, errCase.output, options);
+  errCase.input.emit("error", new Error("tty read failure"));
+  await assert.rejects(errPending, /tty read failure/u);
+  assert.equal(errCase.rawModes.at(-1), false);
 });
 
-test("wizard CLI exits unsuccessfully when stdin ends before an answer", async (t) => {
+test("wizard CLI fails closed on non-TTY stdin without launching a browser", async (t) => {
   const { directory } = await fixture(t);
   const result = spawnSync(process.execPath, ["scripts/setup-app.ts"], {
     cwd: new URL("../", import.meta.url),
@@ -494,79 +442,7 @@ test("wizard CLI exits unsuccessfully when stdin ends before an answer", async (
     encoding: "utf8",
   });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /input ended|end of input|EOF/iu);
+  assert.match(result.stderr, /TTY|EOF/iu);
   assert.doesNotMatch(result.stdout, /Opening /u);
   assert.match(result.stdout, /Open manually/u);
 });
-
-test(
-  "wizard CLI exits unsuccessfully when stdin ends between prompts",
-  { timeout: 10_000 },
-  async (t) => {
-    const { directory } = await fixture(t);
-    const child = spawn(process.execPath, ["scripts/setup-app.ts"], {
-      cwd: new URL("../", import.meta.url),
-      env: {
-        ...process.env,
-        PATH: `${directory}${process.platform === "win32" ? ";" : ":"}${dirname(process.execPath)}`,
-        ENV_FILE: join(directory, "cli.json"),
-      },
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    const closed = new Promise<number | null>((resolve, reject) => {
-      child.once("error", reject);
-      child.once("close", resolve);
-    });
-    t.after(async () => {
-      if (
-        child.exitCode === null &&
-        child.signalCode === null &&
-        child.kill()
-      ) {
-        await closed;
-      }
-    });
-    let stdout = "";
-    let stderr = "";
-    let sentPilot = false;
-    let confirmed = false;
-    let closedInput = false;
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-      stdout += chunk;
-      if (
-        !sentPilot &&
-        stdout.includes(
-          "Public pilot consumer (owner/repository; distinct from central): ",
-        )
-      ) {
-        sentPilot = true;
-        child.stdin.write("Soulike/pilot\n");
-      } else if (
-        !confirmed &&
-        stdout.includes(
-          "Is Soulike/pilot public and owned by Soulike, with permission to install the App? [y/N] ",
-        )
-      ) {
-        confirmed = true;
-        child.stdin.write("y\n");
-      } else if (
-        confirmed &&
-        !closedInput &&
-        stdout.includes("Cloudflare account: Workers Free")
-      ) {
-        closedInput = true;
-        child.stdin.end();
-      }
-    });
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-      stderr += chunk;
-    });
-    assert.equal(await closed, 1);
-    assert.equal(closedInput, true);
-    assert.match(stdout, /Is Soulike\/pilot public/u);
-    assert.match(stdout, /Cloudflare Account ID/u);
-    assert.match(stderr, /input ended|end of input|EOF/iu);
-    assert.doesNotMatch(stdout, /Opening /u);
-    assert.match(stdout, /Open manually/u);
-  },
-);

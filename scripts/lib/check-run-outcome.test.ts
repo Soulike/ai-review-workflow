@@ -6,6 +6,7 @@ import {
   parseCheckRunCli,
   reportCheckRun,
 } from "./check-run-outcome.ts";
+import { parseRepositoryReviewConfig } from "./repository-review-config.ts";
 
 const detailsUrl =
   "https://github.com/Soulike/ai-review-workflow/actions/runs/123";
@@ -135,4 +136,26 @@ test("module writes only a pinned existing ID and accepts an enterprise API pref
   assert.deepEqual(requests, [
     { method: "PATCH", url: "/api/v3/repos/octo/repo/check-runs/456" },
   ]);
+});
+
+test("omits ancillary model text outside identifier syntax without blocking terminal reporting", () => {
+  const parsed = parseRepositoryReviewConfig(
+    "enabled: false\nmodel: my model\n",
+  );
+  assert.equal(parsed.model, "my model");
+  const disabled = checkRunOutcome(
+    { state: "disabled" },
+    { model: parsed.model },
+    detailsUrl,
+  );
+  assert.equal(disabled.conclusion, "skipped");
+  assert.match(disabled.output.summary, /Model: not available/u);
+
+  const failed = checkRunOutcome(
+    { state: "error", code: "engine" },
+    { model: parsed.model },
+    detailsUrl,
+  );
+  assert.equal(failed.conclusion, "failure");
+  assert.match(failed.output.summary, /Model: not available/u);
 });

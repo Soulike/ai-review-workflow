@@ -201,6 +201,13 @@ function trimTrailingSlashes(value: string): string {
   return value.slice(0, end);
 }
 
+const silentLog = {
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+};
+
 export class GitHub {
   private appToken: Promise<string> | undefined;
   private readonly base: string;
@@ -214,33 +221,24 @@ export class GitHub {
   }
 
   private client(token: string): Octokit {
-    return new Octokit({
+    const octokit = new Octokit({
       auth: token,
       baseUrl: this.base,
       userAgent: WORKER_USER_AGENT,
       request: { redirect: "error" },
-      log: {
-        debug: () => {},
-        info: () => {},
-        warn: () => {},
-        error: () => {},
-      },
+      log: silentLog,
     });
-  }
-
-  private async call<T>(
-    operation: string,
-    action: () => Promise<T>,
-  ): Promise<T> {
-    try {
-      return await action();
-    } catch (error: unknown) {
+    octokit.hook.error("request", (error, options) => {
       const status = httpStatus(error);
       if (status !== undefined) {
-        throw new GitHubError(status, operation);
+        const path = options.url.startsWith(this.base)
+          ? options.url.slice(this.base.length)
+          : options.url;
+        throw new GitHubError(status, `${options.method} ${path}`);
       }
       throw error;
-    }
+    });
+    return octokit;
   }
 
   private async jwt(): Promise<string> {
@@ -253,16 +251,13 @@ export class GitHub {
     repo: string,
     permissions: Record<string, "read" | "write">,
   ): Promise<string> {
-    const octokit = this.client(await this.jwt());
-    const { data } = await this.call(
-      `POST /app/installations/${installation}/access_tokens`,
-      () =>
-        octokit.rest.apps.createInstallationAccessToken({
-          installation_id: installation,
-          repositories: [repo],
-          permissions,
-        }),
-    );
+    const { data } = await this.client(
+      await this.jwt(),
+    ).rest.apps.createInstallationAccessToken({
+      installation_id: installation,
+      repositories: [repo],
+      permissions,
+    });
     if (typeof data.token === "string" && data.token) return data.token;
     throw new Error("GitHub returned no installation token");
   }
@@ -276,15 +271,12 @@ export class GitHub {
   }
 
   async centralToken(): Promise<string> {
-    const octokit = this.client(await this.jwt());
-    const { data } = await this.call(
-      `GET /repos/${CENTRAL_OWNER}/${CENTRAL_REPOSITORY}/installation`,
-      () =>
-        octokit.rest.apps.getRepoInstallation({
-          owner: CENTRAL_OWNER,
-          repo: CENTRAL_REPOSITORY,
-        }),
-    );
+    const { data } = await this.client(
+      await this.jwt(),
+    ).rest.apps.getRepoInstallation({
+      owner: CENTRAL_OWNER,
+      repo: CENTRAL_REPOSITORY,
+    });
     const id = number(data.id);
     if (id === undefined)
       throw new Error("GitHub returned no central App installation");
@@ -298,17 +290,14 @@ export class GitHub {
     token: string,
     actor: string,
   ): Promise<string | undefined> {
-    const octokit = this.client(token);
     try {
-      const { data } = await this.call(
-        `GET /repos/${repo.owner}/${repo.name}/collaborators/${encodeURIComponent(actor)}/permission`,
-        () =>
-          octokit.rest.repos.getCollaboratorPermissionLevel({
-            owner: repo.owner,
-            repo: repo.name,
-            username: actor,
-          }),
-      );
+      const { data } = await this.client(
+        token,
+      ).rest.repos.getCollaboratorPermissionLevel({
+        owner: repo.owner,
+        repo: repo.name,
+        username: actor,
+      });
       return text(data.permission);
     } catch (error: unknown) {
       if (error instanceof GitHubError && error.status === 404)
@@ -322,16 +311,11 @@ export class GitHub {
     token: string,
     prNumber: number,
   ): Promise<PullRequest | undefined> {
-    const octokit = this.client(token);
-    const { data } = await this.call(
-      `GET /repos/${repo.owner}/${repo.name}/pulls/${prNumber}`,
-      () =>
-        octokit.rest.pulls.get({
-          owner: repo.owner,
-          repo: repo.name,
-          pull_number: prNumber,
-        }),
-    );
+    const { data } = await this.client(token).rest.pulls.get({
+      owner: repo.owner,
+      repo: repo.name,
+      pull_number: prNumber,
+    });
     return pullRequest(data);
   }
 
@@ -340,16 +324,13 @@ export class GitHub {
     token: string,
     sha: string,
   ): Promise<number[]> {
-    const octokit = this.client(token);
-    const { data } = await this.call(
-      `GET /repos/${repo.owner}/${repo.name}/commits/${encodeURIComponent(sha)}/pulls`,
-      () =>
-        octokit.rest.repos.listPullRequestsAssociatedWithCommit({
-          owner: repo.owner,
-          repo: repo.name,
-          commit_sha: sha,
-        }),
-    );
+    const { data } = await this.client(
+      token,
+    ).rest.repos.listPullRequestsAssociatedWithCommit({
+      owner: repo.owner,
+      repo: repo.name,
+      commit_sha: sha,
+    });
     if (!Array.isArray(data))
       throw new Error("GitHub returned invalid pull requests");
     return data
@@ -363,35 +344,17 @@ export class GitHub {
     sha: string,
   ): Promise<CheckRun[]> {
     const octokit = this.client(token);
-    const runs: CheckRun[] = [];
-    await this.call(
-      `GET /repos/${repo.owner}/${repo.name}/commits/${encodeURIComponent(sha)}/check-runs`,
-      async () => {
-        for await (const page of octokit.paginate.iterator(
-          octokit.rest.checks.listForRef,
-          {
-            owner: repo.owner,
-            repo: repo.name,
-            ref: sha,
-            check_name: "AI Review",
-            filter: "all",
-            per_page: 100,
-          },
-        )) {
-          const raw: unknown = page.data;
-          const items: unknown[] = Array.isArray(raw)
-            ? raw
-            : record(raw) && Array.isArray(raw.check_runs)
-              ? raw.check_runs
-              : [];
-          for (const value of items) {
-            const run = checkRun(value);
-            if (run) runs.push(run);
-          }
-        }
-      },
-    );
-    return runs;
+    const items = await octokit.paginate(octokit.rest.checks.listForRef, {
+      owner: repo.owner,
+      repo: repo.name,
+      ref: sha,
+      check_name: "AI Review",
+      filter: "all",
+      per_page: 100,
+    });
+    return items
+      .map(checkRun)
+      .filter((run): run is CheckRun => run !== undefined);
   }
 
   async createCheck(
@@ -400,29 +363,24 @@ export class GitHub {
     pr: PullRequest,
     draft = false,
   ): Promise<number> {
-    const octokit = this.client(token);
-    const { data } = await this.call(
-      `POST /repos/${repo.owner}/${repo.name}/check-runs`,
-      () =>
-        octokit.rest.checks.create({
-          owner: repo.owner,
-          repo: repo.name,
-          name: "AI Review",
-          head_sha: pr.head,
-          external_id: checkRunOwner(repo, pr.number),
-          ...(draft
-            ? {
-                status: "completed" as const,
-                conclusion: "cancelled" as const,
-                output: {
-                  title: "Draft pull request",
-                  summary:
-                    "AI review is skipped for draft pull requests. Mark the pull request ready for review to run it.",
-                },
-              }
-            : { status: "in_progress" as const }),
-        }),
-    );
+    const { data } = await this.client(token).rest.checks.create({
+      owner: repo.owner,
+      repo: repo.name,
+      name: "AI Review",
+      head_sha: pr.head,
+      external_id: checkRunOwner(repo, pr.number),
+      ...(draft
+        ? {
+            status: "completed" as const,
+            conclusion: "cancelled" as const,
+            output: {
+              title: "Draft pull request",
+              summary:
+                "AI review is skipped for draft pull requests. Mark the pull request ready for review to run it.",
+            },
+          }
+        : { status: "in_progress" as const }),
+    });
     const id = number(data.id);
     if (id !== undefined) return id;
     throw new Error("GitHub returned no Check Run ID");
@@ -436,19 +394,14 @@ export class GitHub {
     title: string,
     summary: string,
   ): Promise<void> {
-    const octokit = this.client(token);
-    await this.call(
-      `PATCH /repos/${repo.owner}/${repo.name}/check-runs/${id}`,
-      () =>
-        octokit.rest.checks.update({
-          owner: repo.owner,
-          repo: repo.name,
-          check_run_id: id,
-          status: "completed",
-          conclusion,
-          output: { title, summary },
-        }),
-    );
+    await this.client(token).rest.checks.update({
+      owner: repo.owner,
+      repo: repo.name,
+      check_run_id: id,
+      status: "completed",
+      conclusion,
+      output: { title, summary },
+    });
   }
 
   async dispatch(
@@ -458,25 +411,20 @@ export class GitHub {
     check: number,
     forceFull: boolean,
   ): Promise<void> {
-    const octokit = this.client(token);
-    await this.call(
-      `POST /repos/${CENTRAL_OWNER}/${CENTRAL_REPOSITORY}/actions/workflows/${CENTRAL_WORKFLOW}/dispatches`,
-      () =>
-        octokit.rest.actions.createWorkflowDispatch({
-          owner: CENTRAL_OWNER,
-          repo: CENTRAL_REPOSITORY,
-          workflow_id: CENTRAL_WORKFLOW,
-          ref: CENTRAL_REF,
-          inputs: {
-            repo: repo.fullName,
-            pr_number: String(pr.number),
-            base_sha: pr.base,
-            head_sha: pr.head,
-            check_run_id: String(check),
-            force_full: String(forceFull),
-          },
-        }),
-    );
+    await this.client(token).rest.actions.createWorkflowDispatch({
+      owner: CENTRAL_OWNER,
+      repo: CENTRAL_REPOSITORY,
+      workflow_id: CENTRAL_WORKFLOW,
+      ref: CENTRAL_REF,
+      inputs: {
+        repo: repo.fullName,
+        pr_number: String(pr.number),
+        base_sha: pr.base,
+        head_sha: pr.head,
+        check_run_id: String(check),
+        force_full: String(forceFull),
+      },
+    });
   }
 
   async cancelDispatches(token: string, checks: number[]): Promise<void> {
@@ -491,55 +439,38 @@ export class GitHub {
       "pending",
       "requested",
     ] as const) {
-      await this.call(
-        `GET /repos/${CENTRAL_OWNER}/${CENTRAL_REPOSITORY}/actions/workflows/${CENTRAL_WORKFLOW}/runs`,
-        async () => {
-          for await (const page of octokit.paginate.iterator(
-            octokit.rest.actions.listWorkflowRuns,
-            {
-              owner: CENTRAL_OWNER,
-              repo: CENTRAL_REPOSITORY,
-              workflow_id: CENTRAL_WORKFLOW,
-              event: "workflow_dispatch",
-              status,
-              per_page: 100,
-            },
-          )) {
-            const raw: unknown = page.data;
-            const items: unknown[] = Array.isArray(raw)
-              ? raw
-              : record(raw) && Array.isArray(raw.workflow_runs)
-                ? raw.workflow_runs
-                : [];
-            for (const run of items) {
-              if (!record(run)) continue;
-              const id = number(run.id);
-              const title = text(run.display_title);
-              if (
-                id === undefined ||
-                title === undefined ||
-                run.status !== status ||
-                !title.startsWith("AI Review ") ||
-                ![...expected].some((suffix) => title.endsWith(suffix))
-              )
-                continue;
-              runIds.add(id);
-            }
-          }
+      const runs = await octokit.paginate(
+        octokit.rest.actions.listWorkflowRuns,
+        {
+          owner: CENTRAL_OWNER,
+          repo: CENTRAL_REPOSITORY,
+          workflow_id: CENTRAL_WORKFLOW,
+          event: "workflow_dispatch",
+          status,
+          per_page: 100,
         },
       );
+      for (const run of runs) {
+        const id = number(run.id);
+        const title = text(run.display_title);
+        if (
+          id === undefined ||
+          title === undefined ||
+          run.status !== status ||
+          !title.startsWith("AI Review ") ||
+          ![...expected].some((suffix) => title.endsWith(suffix))
+        )
+          continue;
+        runIds.add(id);
+      }
     }
     for (const id of runIds) {
       try {
-        await this.call(
-          `POST /repos/${CENTRAL_OWNER}/${CENTRAL_REPOSITORY}/actions/runs/${id}/cancel`,
-          () =>
-            octokit.rest.actions.cancelWorkflowRun({
-              owner: CENTRAL_OWNER,
-              repo: CENTRAL_REPOSITORY,
-              run_id: id,
-            }),
-        );
+        await octokit.rest.actions.cancelWorkflowRun({
+          owner: CENTRAL_OWNER,
+          repo: CENTRAL_REPOSITORY,
+          run_id: id,
+        });
       } catch (error: unknown) {
         if (!(error instanceof GitHubError && error.status === 409))
           throw error;

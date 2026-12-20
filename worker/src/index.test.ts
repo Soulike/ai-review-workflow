@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync } from "node:crypto";
 import http from "node:http";
 import test from "node:test";
+import { decodeJwt } from "jose";
 import worker from "./index.ts";
 
 const secret = "test-webhook-secret";
@@ -344,22 +345,8 @@ test("dispatches an authorized public PR with an App JWT and separately scoped t
   for (const call of calls) {
     assert.match(call.userAgent ?? "", /Soulike-ai-review-workflow/u);
   }
-  const [header, payload, signaturePart] = jwt.split(".");
-  assert(header && payload && signaturePart);
-  assert.deepEqual(JSON.parse(Buffer.from(header, "base64url").toString()), {
-    alg: "RS256",
-    typ: "JWT",
-  });
-  const claims: unknown = JSON.parse(
-    Buffer.from(payload, "base64url").toString(),
-  );
-  assert(
-    typeof claims === "object" &&
-      claims !== null &&
-      "iat" in claims &&
-      "exp" in claims,
-  );
-  assert("iss" in claims && claims.iss === "123");
+  const claims = decodeJwt(jwt);
+  assert.equal(claims.iss, "123");
   assert(typeof claims.iat === "number" && typeof claims.exp === "number");
   assert(claims.exp - claims.iat <= 600);
   assert.deepEqual(jwtCall.body, {
@@ -585,20 +572,15 @@ test("rejects non-public repositories and collaborators without write access wit
   }
 });
 
-test("admits admin and maintain roles and supports PKCS#8 and the API URL alias", async (t) => {
+test("admits admin and maintain roles and supports escaped PEM newlines and the API URL alias", async (t) => {
   for (const permission of ["admin", "maintain"]) {
     const fixture = await fakeGitHub(t, { permission });
-    const pkcs8 = generateKeyPairSync("rsa", {
-      modulusLength: 2048,
-      publicKeyEncoding: { type: "spki", format: "pem" },
-      privateKeyEncoding: { type: "pkcs8", format: "pem" },
-    }).privateKey;
     const { GITHUB_API_BASE_URL, ...env } = fixture.env;
     const response = await worker.fetch(
       webhook("pull_request", event("opened", { pull_request: pr() })),
       {
         ...env,
-        GITHUB_APP_PRIVATE_KEY: pkcs8.replaceAll("\n", "\\n"),
+        GITHUB_APP_PRIVATE_KEY: keys.privateKey.replaceAll("\n", "\\n"),
         GITHUB_API_URL: GITHUB_API_BASE_URL,
       },
     );

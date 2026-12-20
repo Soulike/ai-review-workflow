@@ -73,43 +73,17 @@ export async function fetchEngineStage(
     auth: token,
     baseUrl: trimTrailingSlashes(api),
     userAgent: "Soulike-ai-review-workflow",
-    request: {
-      redirect: "error",
-      signal: AbortSignal.timeout(30_000),
-    },
-    log: {
-      debug: () => {},
-      info: () => {},
-      warn: () => {},
-      error: () => {},
-    },
+    request: { redirect: "error", signal: AbortSignal.timeout(30_000) },
+    log: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
   });
-  const jobs: unknown[] = [];
-  let failed = false;
   let status: number | undefined;
   try {
-    for await (const page of octokit.paginate.iterator(
+    const jobs = await octokit.paginate(
       octokit.rest.actions.listJobsForWorkflowRun,
-      {
-        owner,
-        repo,
-        run_id: runId,
-        per_page: 100,
-      },
-    )) {
-      const raw: unknown = page.data;
-      const items: unknown[] = Array.isArray(raw)
-        ? raw
-        : typeof raw === "object" &&
-            raw !== null &&
-            "jobs" in raw &&
-            Array.isArray(raw.jobs)
-          ? raw.jobs
-          : [];
-      jobs.push(...items);
-    }
+      { owner, repo, run_id: runId, per_page: 100 },
+    );
+    return engineStage(jobs);
   } catch (error: unknown) {
-    failed = true;
     status =
       typeof error === "object" &&
       error !== null &&
@@ -120,12 +94,9 @@ export async function fetchEngineStage(
         ? error.status
         : undefined;
   }
-  if (failed) {
-    throw new Error(
-      status === undefined
-        ? "GitHub Actions job lookup failed."
-        : `GitHub Actions job lookup failed (${status}).`,
-    );
-  }
-  return engineStage(jobs);
+  throw new Error(
+    status === undefined
+      ? "GitHub Actions job lookup failed."
+      : `GitHub Actions job lookup failed (${status}).`,
+  );
 }

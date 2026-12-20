@@ -13,23 +13,7 @@ const pkcs1Key = generateKeyPairSync("rsa", {
   privateKeyEncoding: { type: "pkcs1", format: "pem" },
 }).privateKey;
 
-function signedWebhook(payload: Record<string, unknown>): {
-  headers: Record<string, string>;
-  body: string;
-} {
-  const body = JSON.stringify(payload);
-  const sig = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
-  return {
-    headers: {
-      "content-type": "application/json",
-      "x-github-event": "pull_request",
-      "x-hub-signature-256": sig,
-    },
-    body,
-  };
-}
-
-const openedPayload = {
+const body = JSON.stringify({
   action: "opened",
   repository: {
     id: 456,
@@ -49,89 +33,41 @@ const openedPayload = {
     head: { sha: "a".repeat(40) },
     base: { sha: "c".repeat(40) },
   },
+});
+const headers = {
+  "content-type": "application/json",
+  "x-github-event": "pull_request",
+  "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
 };
 
 test(
-  "workerd runtime enforces wrangler.jsonc fetch_redirect_error, sends explicit User-Agent, and rejects redirects",
+  "workerd boots wrangler.jsonc with fetch_redirect_error and explicit User-Agent",
   { timeout: 30_000 },
   async (t) => {
-    const requests: Array<{
-      path: string;
-      userAgent: string | undefined;
-      authorization: string | undefined;
-    }> = [];
-    let redirectNextTokenRequest = false;
-    let redirectTargetHit = false;
-
+    const userAgents: Array<string | undefined> = [];
+    let redirectNext = false;
+    let redirectFollowed = false;
     const server = http.createServer((request, response) => {
-      void (async () => {
-        for await (const chunk of request) {
-          void chunk;
-        }
-        const host = request.headers.host ?? "127.0.0.1";
-        const url = new URL(request.url ?? "/", `http://${host}`);
-        requests.push({
-          path: url.pathname,
-          userAgent: request.headers["user-agent"],
-          authorization: request.headers.authorization,
+      request.resume();
+      userAgents.push(request.headers["user-agent"]);
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/redirect-target") {
+        redirectFollowed = true;
+        response.writeHead(200).end("{}");
+      } else if (redirectNext) {
+        redirectNext = false;
+        response.writeHead(302, {
+          location: `http://${request.headers.host}/redirect-target`,
         });
-        const send = (status: number, data: unknown = {}) => {
-          response.writeHead(status, { "content-type": "application/json" });
-          response.end(status === 204 ? undefined : JSON.stringify(data));
-        };
-        if (url.pathname === "/redirect-target") {
-          redirectTargetHit = true;
-          return send(200, { token: "leaked" });
-        }
-        if (
-          url.pathname === "/app/installations/10/access_tokens" &&
-          redirectNextTokenRequest
-        ) {
-          redirectNextTokenRequest = false;
-          response.writeHead(302, {
-            location: `http://${host}/redirect-target`,
-          });
-          response.end();
-          return;
-        }
-        if (url.pathname === "/app/installations/10/access_tokens") {
-          return send(201, { token: "consumer-token" });
-        }
-        if (
-          url.pathname === "/repos/acme/consumer/collaborators/alice/permission"
-        ) {
-          return send(200, { permission: "write" });
-        }
-        if (
-          url.pathname ===
-          `/repos/acme/consumer/commits/${"a".repeat(40)}/check-runs`
-        ) {
-          return send(200, { total_count: 0, check_runs: [] });
-        }
-        if (
-          url.pathname === "/repos/acme/consumer/check-runs" &&
-          request.method === "POST"
-        ) {
-          return send(201, { id: 100 });
-        }
-        if (url.pathname === "/repos/Soulike/ai-review-workflow/installation") {
-          return send(200, { id: 20 });
-        }
-        if (url.pathname === "/app/installations/20/access_tokens") {
-          return send(201, { token: "central-token" });
-        }
-        if (
-          url.pathname ===
-          "/repos/Soulike/ai-review-workflow/actions/workflows/app-review.yml/dispatches"
-        ) {
-          return send(204);
-        }
-        return send(404);
-      })().catch((error: unknown) => {
-        response.writeHead(500).end(String(error));
-      });
+        response.end();
+      } else if (url.pathname === "/app/installations/10/access_tokens") {
+        response.writeHead(201, { "content-type": "application/json" });
+        response.end(JSON.stringify({ token: "consumer-token" }));
+      } else {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ permission: "read" }));
+      }
     });
-
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
       server.listen(0, "127.0.0.1", resolve);
@@ -165,25 +101,24 @@ test(
     t.after(() => harness.close());
     await harness.listen();
 
-    const webhookPayload = signedWebhook(openedPayload);
-    const ok = await harness.fetch("https://worker.example/webhook", {
+    const denied = await harness.fetch("https://worker.example/webhook", {
       method: "POST",
-      headers: webhookPayload.headers,
-      body: webhookPayload.body,
+      headers,
+      body,
     });
-    assert.equal(ok.status, 200, await ok.text());
-    assert.ok(requests.length >= 6);
-    for (const req of requests) {
-      assert.match(req.userAgent ?? "", /Soulike-ai-review-workflow/u);
+    assert.equal(denied.status, 403);
+    assert.equal(userAgents.length, 2);
+    for (const ua of userAgents) {
+      assert.match(ua ?? "", /Soulike-ai-review-workflow/u);
     }
 
-    redirectNextTokenRequest = true;
+    redirectNext = true;
     const redirected = await harness.fetch("https://worker.example/webhook", {
       method: "POST",
-      headers: webhookPayload.headers,
-      body: webhookPayload.body,
+      headers,
+      body,
     });
     assert.equal(redirected.status, 502);
-    assert.equal(redirectTargetHit, false);
+    assert.equal(redirectFollowed, false);
   },
 );

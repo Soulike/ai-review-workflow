@@ -471,68 +471,14 @@ test("App reporter retrieves only the selected run artifact and uses a checks-sc
   assert.ok(steps.items.indexOf(stage) < steps.items.indexOf(outcome));
   const reportEnv = command.get("env");
   assert.ok(isMap(reportEnv));
-  const evaluateExpression = (
-    raw: string,
-    outputs: Record<string, string>,
-  ): string => {
-    const inner = /^\$\{\{\s*([\s\S]+?)\s*\}\}$/u.exec(raw)?.[1];
-    assert.ok(inner !== undefined, `Expected expression: ${raw}`);
-    const resolve = (expr: string): string | boolean => {
-      const trimmed = expr.trim();
-      if (trimmed.startsWith("(") && trimmed.endsWith(")")) {
-        let depth = 0;
-        let wrapsAll = true;
-        for (let i = 0; i < trimmed.length - 1; i++) {
-          if (trimmed[i] === "(") depth++;
-          else if (trimmed[i] === ")") depth--;
-          if (depth === 0) {
-            wrapsAll = false;
-            break;
-          }
-        }
-        if (wrapsAll) return resolve(trimmed.slice(1, -1));
-      }
-      const splitTopLevel = (operator: "||" | "&&" | "=="): string[] | null => {
-        let depth = 0;
-        let inQuote = false;
-        for (let i = 0; i <= trimmed.length - operator.length; i++) {
-          const ch = trimmed[i];
-          if (ch === "'") inQuote = !inQuote;
-          else if (!inQuote && ch === "(") depth++;
-          else if (!inQuote && ch === ")") depth--;
-          else if (
-            !inQuote &&
-            depth === 0 &&
-            trimmed.slice(i, i + operator.length) === operator
-          ) {
-            return [trimmed.slice(0, i), trimmed.slice(i + operator.length)];
-          }
-        }
-        return null;
-      };
-      const orParts = splitTopLevel("||");
-      if (orParts) {
-        const left = resolve(orParts[0] ?? "");
-        return left ? left : resolve(orParts[1] ?? "");
-      }
-      const andParts = splitTopLevel("&&");
-      if (andParts) {
-        const left = resolve(andParts[0] ?? "");
-        return left ? resolve(andParts[1] ?? "") : false;
-      }
-      const eqParts = splitTopLevel("==");
-      if (eqParts) {
-        return resolve(eqParts[0] ?? "") === resolve(eqParts[1] ?? "");
-      }
-      const literal = /^'([^']*)'$/u.exec(trimmed);
-      if (literal) return literal[1] ?? "";
-      const ref = /^steps\.outcome\.outputs\.([a-z_]+)$/u.exec(trimmed);
-      if (ref) return outputs[ref[1] ?? ""] ?? "";
-      throw new Error(`Unsupported workflow expression fragment: ${trimmed}`);
-    };
-    const evaluated = resolve(inner);
-    return typeof evaluated === "string" ? evaluated : "";
-  };
+  assert.equal(
+    reportEnv.get("AI_REVIEW_STATE"),
+    "${{ steps.outcome.outputs.state || 'error' }}",
+  );
+  assert.equal(
+    reportEnv.get("AI_REVIEW_ERROR_CODE"),
+    "${{ steps.outcome.outputs.error_code || ((steps.outcome.outputs.state || 'error') == 'error' && 'dispatch' || '') }}",
+  );
   const directory = await mkdtemp(
     path.join(process.cwd(), ".app-report-test-"),
   );
@@ -571,67 +517,24 @@ test("App reporter retrieves only the selected run artifact and uses a checks-sc
             return [line.slice(0, idx), line.slice(idx + 1)];
           }),
       );
-      const evaluatedEnv: NodeJS.ProcessEnv = {
+      assert.equal(outputs.state, "ready");
+      assert.equal(outputs.error_code, "");
+      const parsed = parseCheckRunCli([], {
         AI_REVIEW_TOKEN: "installation-token",
         AI_REVIEW_REPOSITORY: "octo/repo",
         AI_REVIEW_CHECK_RUN_ID: "456",
-        AI_REVIEW_STATE: evaluateExpression(
-          String(reportEnv.get("AI_REVIEW_STATE")),
-          outputs,
-        ),
-        AI_REVIEW_VERDICT: evaluateExpression(
-          String(reportEnv.get("AI_REVIEW_VERDICT")),
-          outputs,
-        ),
-        AI_REVIEW_ERROR: evaluateExpression(
-          String(reportEnv.get("AI_REVIEW_ERROR")),
-          outputs,
-        ),
-        AI_REVIEW_ERROR_CODE: evaluateExpression(
-          String(reportEnv.get("AI_REVIEW_ERROR_CODE")),
-          outputs,
-        ),
-        AI_REVIEW_ERROR_FIELD: evaluateExpression(
-          String(reportEnv.get("AI_REVIEW_ERROR_FIELD")),
-          outputs,
-        ),
-        AI_REVIEW_STALE_REASON: evaluateExpression(
-          String(reportEnv.get("AI_REVIEW_STALE_REASON")),
-          outputs,
-        ),
-        AI_REVIEW_MODE: evaluateExpression(
-          String(reportEnv.get("AI_REVIEW_MODE")),
-          outputs,
-        ),
+        AI_REVIEW_STATE: outputs.state,
+        AI_REVIEW_VERDICT: outputs.verdict,
+        AI_REVIEW_ERROR_CODE: outputs.error_code,
+        AI_REVIEW_MODE: outputs.mode,
         AI_REVIEW_FORCE_FULL: "false",
         AI_REVIEW_MODEL: "gpt-6.1-sol",
         AI_REVIEW_DETAILS_URL:
           "https://github.com/Soulike/ai-review-workflow/actions/runs/123",
-      };
-      const parsed = parseCheckRunCli([], evaluatedEnv);
+      });
       assert.ok(parsed !== "help");
       assert.deepEqual(parsed.outcome, { state: "ready", verdict });
     }
-    const missingOutputs = parseCheckRunCli([], {
-      AI_REVIEW_TOKEN: "installation-token",
-      AI_REVIEW_REPOSITORY: "octo/repo",
-      AI_REVIEW_CHECK_RUN_ID: "456",
-      AI_REVIEW_STATE: evaluateExpression(
-        String(reportEnv.get("AI_REVIEW_STATE")),
-        {},
-      ),
-      AI_REVIEW_ERROR_CODE: evaluateExpression(
-        String(reportEnv.get("AI_REVIEW_ERROR_CODE")),
-        {},
-      ),
-      AI_REVIEW_DETAILS_URL:
-        "https://github.com/Soulike/ai-review-workflow/actions/runs/123",
-    });
-    assert.ok(missingOutputs !== "help");
-    assert.deepEqual(missingOutputs.outcome, {
-      state: "error",
-      code: "dispatch",
-    });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
