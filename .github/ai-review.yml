@@ -1,0 +1,3 @@
+# Keep Private GitHub App reviews paused on Soulike/ai-review-workflow while
+# legacy review-pr.yml remains the required gate during migration (#71).
+enabled: false

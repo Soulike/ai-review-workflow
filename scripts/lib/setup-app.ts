@@ -208,9 +208,9 @@ const stages = [
   "Webhook secret: generate a shared HMAC value",
   "Register the GitHub App: permissions and subscriptions",
   "App private key: capture and store centrally",
+  "Cloudflare bindings: public variables and private secrets",
   "Central installation: dispatch repository",
   "Pilot installation: public consumer",
-  "Cloudflare bindings: public variables and private secrets",
   "Search credentials: central GitHub Actions secrets",
   "Verify: webhook delivery and pilot review gate",
 ];
@@ -642,10 +642,10 @@ export async function runSetupWizard(
     `Webhook: Active; URL: ${workerUrl}; Webhook secret: the generated value; enable SSL verification.`,
   );
   host.step(
-    "Repository permissions: Actions: Read & write; Contents: Read-only; Pull requests: Read & write; Issues: Read & write; Checks: Read & write.",
+    "Repository permissions: Actions: Read & write; Checks: Read & write; Contents: Read-only; Issues: Read & write; Pull requests: Read & write.",
   );
   host.step(
-    "Also: Statuses: Read-only; Discussions: Read-only; Security events: Read-only; Vulnerability alerts: Read-only; Metadata: Read-only (automatic).",
+    "Also (GitHub UI names): Code scanning alerts (security_events): Read-only; Commit statuses (statuses): Read-only; Dependabot alerts (vulnerability_alerts): Read-only; Discussions: Read-only; Metadata: Read-only (automatic).",
   );
   host.say(
     "Actions: write is global and required for workflow_dispatch; only the central token requests actions: write.",
@@ -726,29 +726,6 @@ export async function runSetupWizard(
   }
 
   stage();
-  await host.open(`https://github.com/apps/${slug}/installations/new`);
-  host.step(
-    `Install on Soulike; select Only select repositories and choose ${CENTRAL_REPOSITORY}.`,
-  );
-  host.step(
-    "Approve requested permissions if prompted; this is the fixed central dispatch target.",
-  );
-  await requireConfirm(`Did you install the App on ${CENTRAL_REPOSITORY}?`);
-
-  stage();
-  await host.open("https://github.com/settings/installations");
-  host.step(
-    `Configure the App installation; select public pilot ${pilot} in addition to the central repository.`,
-  );
-  host.step(
-    "Keep both selected; approve updated permissions if prompted. Do not add private repositories.",
-  );
-  await host.open(`https://github.com/${pilot}`);
-  await requireConfirm(
-    `Did you install the same App on ${pilot} without removing the central installation?`,
-  );
-
-  stage();
   await host.open(
     `https://dash.cloudflare.com/${account}/workers/services/view/${WORKER_NAME}/settings`,
   );
@@ -806,6 +783,29 @@ export async function runSetupWizard(
       "Did you set both Cloudflare secrets in the dashboard?",
     );
   }
+
+  stage();
+  await host.open(`https://github.com/apps/${slug}/installations/new`);
+  host.step(
+    `Install on Soulike; select Only select repositories and choose ${CENTRAL_REPOSITORY}.`,
+  );
+  host.step(
+    "Approve requested permissions if prompted; this is the fixed central dispatch target.",
+  );
+  await requireConfirm(`Did you install the App on ${CENTRAL_REPOSITORY}?`);
+
+  stage();
+  await host.open("https://github.com/settings/installations");
+  host.step(
+    `Configure the App installation; select public pilot ${pilot} in addition to the central repository.`,
+  );
+  host.step(
+    "Keep both selected; if you edited App permissions after installing, click Accept new permissions. Do not add private repositories.",
+  );
+  await host.open(`https://github.com/${pilot}`);
+  await requireConfirm(
+    `Did you install the same App on ${pilot} without removing the central installation?`,
+  );
 
   stage();
   await host.open("https://platform.deepseek.com/api_keys");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { VFile } from "vfile";
@@ -428,10 +428,69 @@ test("App reporter retrieves only the selected run artifact and uses a checks-sc
   const locate = step(report.get("steps"), "Locate selected engine verdict");
   assert.ok(isMap(locate));
   assert.equal(locate.getIn(["env", "GH_TOKEN"]), "${{ github.token }}");
-  assert.match(
-    String(locate.get("run")),
-    /actions\/runs\/\$\{GITHUB_RUN_ID\}\/artifacts/u,
+  const locateRun = String(locate.get("run"));
+  assert.match(locateRun, /actions\/runs\/\$\{GITHUB_RUN_ID\}\/artifacts/u);
+  const locateDir = await mkdtemp(
+    path.join(process.cwd(), ".app-locate-test-"),
   );
+  try {
+    const fakeGh = path.join(locateDir, "gh");
+    const githubOutput = path.join(locateDir, "github-output.txt");
+    await writeFile(githubOutput, "");
+    await writeFile(
+      fakeGh,
+      `#!/usr/bin/env bash
+set -e
+has_slurp=0
+has_jq_or_template=0
+for arg in "$@"; do
+  case "$arg" in
+    --slurp) has_slurp=1 ;;
+    --jq|-q|--template|-t|--jq=*|--template=*) has_jq_or_template=1 ;;
+  esac
+done
+if [[ "$has_slurp" -eq 1 && "$has_jq_or_template" -eq 1 ]]; then
+  echo "the \\\`--slurp\\\` option is not supported with \\\`--jq\\\` or \\\`--template\\\`" >&2
+  exit 1
+fi
+cat <<'JSON'
+[
+  {
+    "artifacts": [
+      {"name": "1111aaaa-review-result", "expired": true, "created_at": "2026-12-20T10:59:00Z"},
+      {"name": "2222bbbb-review-result", "expired": false, "created_at": "2026-12-20T10:50:00Z"},
+      {"name": "3333cccc-agent", "expired": false, "created_at": "2026-12-20T10:58:00Z"}
+    ]
+  },
+  {
+    "artifacts": [
+      {"name": "747a0aeb-review-result", "expired": false, "created_at": "2026-12-20T10:56:37Z"}
+    ]
+  }
+]
+JSON
+`,
+    );
+    await chmod(fakeGh, 0o755);
+    const located = spawnSync("bash", ["-e", "-c", locateRun], {
+      env: {
+        ...process.env,
+        PATH: `${locateDir}:${process.env.PATH ?? ""}`,
+        GITHUB_REPOSITORY: "Soulike/ai-review-workflow",
+        GITHUB_RUN_ID: "50615173557",
+        GITHUB_OUTPUT: githubOutput,
+        GH_TOKEN: "test-token",
+      },
+      encoding: "utf8",
+    });
+    assert.equal(located.status, 0, located.stderr);
+    assert.equal(
+      (await readFile(githubOutput, "utf8")).trim(),
+      "name=747a0aeb-review-result",
+    );
+  } finally {
+    await rm(locateDir, { recursive: true, force: true });
+  }
   const mint = step(report.get("steps"), "Mint consumer Check Run token");
   assert.ok(isMap(mint));
   assert.equal(mint.getIn(["with", "permission-checks"]), "write");

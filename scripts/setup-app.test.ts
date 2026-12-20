@@ -63,6 +63,8 @@ async function fixture(t: test.TestContext) {
     cwd: string | undefined;
   }> = [];
   const messages: string[] = [];
+  const steps: string[] = [];
+  const events: string[] = [];
   const prompts: Array<{
     key: string;
     secret: boolean;
@@ -86,12 +88,15 @@ async function fixture(t: test.TestContext) {
     say: (message) => {
       messages.push(message);
     },
-    step: () => {},
+    step: (message) => {
+      steps.push(message);
+    },
     stage: (_index, _total, title) => {
       stages.push(title);
     },
     open: async (url) => {
       urls.push(url);
+      events.push(`open:${url}`);
     },
     ask: async ({ key, secret, current }) => {
       prompts.push({ key, secret, current });
@@ -107,6 +112,7 @@ async function fixture(t: test.TestContext) {
         env: options?.env,
         cwd: options?.cwd,
       });
+      events.push(`run:${command}:${args.slice(1).join(" ")}`);
       if (command === "cf" && args[0] === "auth") {
         return {
           stdout: JSON.stringify({
@@ -124,9 +130,11 @@ async function fixture(t: test.TestContext) {
     state,
     host,
     calls,
+    events,
     messages,
     prompts,
     stages,
+    steps,
     urls,
     answers,
   };
@@ -171,8 +179,18 @@ test("App wizard maps hidden secrets and public variables to their owning surfac
 });
 
 test("wizard runs ordered stages and invokes pinned Wrangler directly through Node", async (t) => {
-  const { directory, host, state, calls, messages, prompts, stages, urls } =
-    await fixture(t);
+  const {
+    directory,
+    host,
+    state,
+    calls,
+    events,
+    messages,
+    prompts,
+    stages,
+    steps,
+    urls,
+  } = await fixture(t);
   const result = await runSetupWizard(host, state, { root: directory });
 
   assert.deepEqual(stages, [
@@ -183,12 +201,25 @@ test("wizard runs ordered stages and invokes pinned Wrangler directly through No
     "Webhook secret: generate a shared HMAC value",
     "Register the GitHub App: permissions and subscriptions",
     "App private key: capture and store centrally",
+    "Cloudflare bindings: public variables and private secrets",
     "Central installation: dispatch repository",
     "Pilot installation: public consumer",
-    "Cloudflare bindings: public variables and private secrets",
     "Search credentials: central GitHub Actions secrets",
     "Verify: webhook delivery and pilot review gate",
   ]);
+  const secretBulkEvent = events.indexOf(`run:${process.execPath}:secret bulk`);
+  const installEvent = events.indexOf(
+    "open:https://github.com/apps/ai-review/installations/new",
+  );
+  assert.ok(secretBulkEvent >= 0 && secretBulkEvent < installEvent);
+  const permissionsText = steps.join("\n");
+  for (const label of [
+    "Code scanning alerts",
+    "Commit statuses",
+    "Dependabot alerts",
+  ]) {
+    assert.ok(permissionsText.includes(label), `Missing UI label: ${label}`);
+  }
   assert.deepEqual(result.skipped, []);
   assert.ok(
     messages.some((message) => message.includes("(git-ignored, private)")),

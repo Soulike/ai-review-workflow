@@ -345,11 +345,16 @@ export default {
     if (!record(payload)) return response(400, "Invalid webhook payload");
     const name = request.headers.get("x-github-event");
     if (!name) return response(400, "Missing GitHub event");
+    if (
+      name === "ping" ||
+      name === "installation" ||
+      name === "installation_repositories"
+    )
+      return response(200, "Ignored");
     if (!record(payload.repository) || payload.repository.private !== false)
       return response(403, "Public consumer repository required");
-    if (typeof payload.action !== "string" && name !== "ping")
+    if (typeof payload.action !== "string")
       return response(400, "Missing GitHub action");
-    if (name === "ping") return response(200, "Ignored");
     if (!env.AI_REVIEW_APP_SLUG || !env.GITHUB_APP_ID)
       return response(503, "GitHub App configuration missing");
     try {

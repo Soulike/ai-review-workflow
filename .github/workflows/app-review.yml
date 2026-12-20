@@ -214,8 +214,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          name=$(gh api --paginate --slurp "/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" \
-            --jq '[.[].artifacts[] | select(.expired == false) | select(.name | test("^[0-9a-f]{8}-review-result$"))] | sort_by(.created_at) | if length == 0 then "" else .[-1].name end')
+          set -o pipefail
+          name=$(gh api --paginate --slurp "/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" | \
+            jq -r '[.[].artifacts[] | select(.expired == false) | select(.name | test("^[0-9a-f]{8}-review-result$"))] | sort_by(.created_at) | if length == 0 then "" else .[-1].name end')
           if [[ -z "$name" ]]; then
             echo "::error::Expected a selected engine verdict artifact in the current run."
             exit 1
