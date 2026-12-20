@@ -20,15 +20,15 @@ test("browser adapter prints the destination and warns when the launcher exits u
       detach: () => {},
     }),
   });
-  assert.ok(output.some((message) => message.includes(url)));
+  assert.deepEqual(output, [
+    `Opening ${url} (open it manually if the browser does not launch).`,
+  ]);
   assert.ok(exit);
   exit(3);
   await Promise.resolve();
-  assert.ok(
-    warnings.some(
-      (message) => message.includes(url) && /3|failed|manually/u.test(message),
-    ),
-  );
+  assert.deepEqual(warnings, [
+    `Browser launcher wslview exited 3; open manually: ${url}`,
+  ]);
 });
 
 test("noninteractive browser adapter prints the URL without starting a launcher", async () => {
@@ -49,5 +49,5 @@ test("noninteractive browser adapter prints the URL without starting a launcher"
     },
   });
   assert.equal(launches, 0);
-  assert.ok(output.some((message) => message.includes(url)));
+  assert.deepEqual(output, [`Open manually: ${url}`]);
 });
