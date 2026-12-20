@@ -152,20 +152,25 @@ copy is undesirable. Routine Worker deployments need no wizard or operator
 action.
 
 The private App's registration has global repository permissions; GitHub does
-not support per-installation permission differences:
+not support per-installation permission differences (names match the GitHub App
+settings UI, with REST API permission keys in parentheses where they differ):
 
-| Permission           | Access                |
-| -------------------- | --------------------- |
-| Actions              | **Read & write**      |
-| Contents             | **Read-only**         |
-| Pull requests        | Read & write          |
-| Issues               | Read & write          |
-| Checks               | Read & write          |
-| Statuses             | Read-only             |
-| Discussions          | Read-only             |
-| Security events      | Read-only             |
-| Vulnerability alerts | Read-only             |
-| Metadata             | Read-only (automatic) |
+| Permission                                 | Access                |
+| ------------------------------------------ | --------------------- |
+| Actions                                    | **Read & write**      |
+| Checks                                     | Read & write          |
+| Code scanning alerts (`security_events`)   | Read-only             |
+| Commit statuses (`statuses`)               | Read-only             |
+| Contents                                   | **Read-only**         |
+| Dependabot alerts (`vulnerability_alerts`) | Read-only             |
+| Discussions                                | Read-only             |
+| Issues                                     | Read & write          |
+| Metadata                                   | Read-only (automatic) |
+| Pull requests                              | Read & write          |
+
+If you update repository permissions on an already-installed App, open
+[the App installation list](https://github.com/settings/installations) and
+click **Accept new permissions** so existing installations receive them.
 
 `Actions: write` is required globally for GitHub’s `workflow_dispatch` REST
 endpoint; the Worker fixes dispatch to `Soulike/ai-review-workflow`, ref
@@ -211,7 +216,10 @@ and public central log; this guide does not claim a live pilot was provisioned.
 
 The legacy `ai-review.yml` caller remains supported during coexistence; it
 follows `@main` directly. Do not enable both paths on the same repository at
-once. The sections below apply only to legacy consumers.
+once. While `Soulike/ai-review-workflow` still uses its legacy `review-pr.yml`
+caller during migration, its `.github/ai-review.yml` (`enabled: false`) keeps
+the installed App from double-reviewing the central repository until cutover.
+The sections below apply only to legacy consumers.
 
 ### Source map
 

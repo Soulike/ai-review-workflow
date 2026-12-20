@@ -1343,3 +1343,33 @@ test("finishes paginating all queued workflow runs before cancelling matches", a
   );
   assert.ok(lastListIndex >= 0 && firstCancelIndex > lastListIndex);
 });
+
+test("ignores signed ping and installation lifecycle webhooks without contacting GitHub", async (t) => {
+  const { calls, env } = await fakeGitHub(t);
+  for (const [name, payload] of [
+    ["ping", { zen: "Keep it logically awesome.", hook_id: 1 }],
+    ["installation", { action: "created", installation: { id: 10 } }],
+    [
+      "installation_repositories",
+      { action: "added", installation: { id: 10 }, repositories_added: [] },
+    ],
+  ] as const) {
+    const ok = await worker.fetch(webhook(name, payload), env);
+    assert.equal(ok.status, 200);
+    const unsigned = await worker.fetch(
+      signedRequest(JSON.stringify(payload), undefined, name),
+      env,
+    );
+    assert.equal(unsigned.status, 400);
+  }
+  const missingRepo = await worker.fetch(
+    webhook("pull_request", {
+      action: "opened",
+      installation: { id: 10 },
+      sender: { login: "alice", type: "User" },
+    }),
+    env,
+  );
+  assert.equal(missingRepo.status, 403);
+  assert.deepEqual(calls, []);
+});
