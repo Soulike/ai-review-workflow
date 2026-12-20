@@ -78,6 +78,31 @@ test("does not render credential values or unverified failure prose", () => {
   assert.doesNotMatch(update.output.summary, /private-value/u);
 });
 
+test("escapes diagnostic field text and falls back safely for unsafe fields", () => {
+  const escaped = checkRunOutcome(
+    { state: "error", code: "invalid-config", field: "<script>" },
+    {},
+    detailsUrl,
+  );
+  assert.match(escaped.output.summary, /Invalid field: &lt;script&gt;/u);
+  assert.doesNotMatch(escaped.output.summary, /<script>/u);
+  const unsafe = checkRunOutcome(
+    {
+      state: "error",
+      code: "invalid-config",
+      field: "ghp_privatevalue",
+      message: 'Unknown key "ghp_privatevalue".',
+    },
+    {},
+    detailsUrl,
+  );
+  assert.match(
+    unsafe.output.summary,
+    /Invalid field: configuration; validation failed/u,
+  );
+  assert.doesNotMatch(unsafe.output.summary, /privatevalue/u);
+});
+
 test("module writes only a pinned existing ID and accepts an enterprise API prefix", async (t) => {
   const requests: Array<{ method: string; url: string }> = [];
   const server = http.createServer((request, response) => {

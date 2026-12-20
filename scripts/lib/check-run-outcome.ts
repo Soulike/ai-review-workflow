@@ -36,7 +36,6 @@ export type CheckRunReporterOptions = {
   apiBaseUrl?: string;
 };
 
-const fieldPattern = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/u;
 const modelPattern = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/u;
 const ownerPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/u;
 const repoPattern = /^[A-Za-z0-9_.-]{1,100}$/u;
@@ -199,13 +198,32 @@ function validateModel(model: string | undefined): string | undefined {
 }
 
 function validateField(field: string | undefined): string | undefined {
-  if (field === undefined) return undefined;
-  if (!fieldPattern.test(field)) {
-    throw new Error(
-      "Error field must be a bounded configuration field identifier.",
-    );
-  }
-  return field;
+  if (field === undefined || field.length > 100) return undefined;
+  if (
+    Array.from(field).some((character) => {
+      const code = character.charCodeAt(0);
+      return (code < 0x20 && !"\t\n\r".includes(character)) || code === 0x7f;
+    })
+  )
+    return undefined;
+  const normalized = field.trim().replace(/\s+/gu, " ");
+  if (
+    normalized === "" ||
+    /https?:|gh[pousr]_|github_pat_|bearer\b/iu.test(normalized)
+  )
+    return undefined;
+  return normalized;
+}
+
+function escapeDiagnostic(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("`", "&#96;")
+    .replaceAll("[", "&#91;")
+    .replaceAll("]", "&#93;")
+    .replaceAll("\\", "&#92;");
 }
 
 function configDiagnostic(
@@ -215,7 +233,7 @@ function configDiagnostic(
   if (message === undefined) return undefined;
   const text = message.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
   let checked = text;
-  if (field !== undefined) {
+  if (field !== undefined && validateField(field) !== undefined) {
     checked = checked
       .replaceAll(`"${field}"`, '""')
       .replaceAll(`'${field}'`, "''");
@@ -229,18 +247,13 @@ function configDiagnostic(
   ) {
     return undefined;
   }
-  const safe = text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .join(" ")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll("`", "&#96;")
-    .replaceAll("[", "&#91;")
-    .replaceAll("]", "&#93;")
-    .replaceAll("\\", "&#92;");
+  const safe = escapeDiagnostic(
+    text
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join(" "),
+  );
   return safe || undefined;
 }
 
@@ -482,20 +495,18 @@ export function checkRunOutcome(
     case "error": {
       const field = validateField(outcome.field);
       const kind = failure(outcome.code);
-      if (kind === "config" || (kind === "unknown" && field !== undefined)) {
-        const diagnostic = configDiagnostic(outcome.message, field);
-        if (field === undefined && diagnostic === undefined) {
-          throw new Error(
-            "Invalid repository review configuration requires an error field or a safe validation diagnostic.",
-          );
-        }
+      if (
+        kind === "config" ||
+        (kind === "unknown" && outcome.field !== undefined)
+      ) {
+        const diagnostic = configDiagnostic(outcome.message, outcome.field);
         const reason =
           diagnostic === undefined ? "validation failed." : diagnostic;
         return result(
           "failure",
           "invalid repository review configuration",
           safeContext,
-          `Failure: repository review configuration validation failed. Invalid field: ${field ?? "configuration"}; ${reason}`,
+          `Failure: repository review configuration validation failed. Invalid field: ${field === undefined ? "configuration" : escapeDiagnostic(field)}; ${reason}`,
           "Fix the repository review configuration on the default branch (base), then click Re-run or push a commit.",
           url,
         );

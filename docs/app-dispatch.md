@@ -93,7 +93,7 @@ for these outcomes; callers should use `state`.
 | `force_full`         | Boolean; defaults to `false`, forwarded unchanged for later review preparation                                         |
 | `error`              | Exact actionable failure for `error`; empty otherwise                                                                  |
 | `error_code`         | `invalid-input`, `invalid-defaults`, `invalid-config`, `github-api-error`, or `missing-search-secret`; empty otherwise |
-| `error_field`        | Invalid field when known (e.g. `network_allowed`); empty otherwise                                                     |
+| `error_field`        | Invalid field when known (including whitespace); unsafe or oversized text is reported generically; empty otherwise     |
 | `stale_reason`       | `closed`, `draft`, or `head-mismatch`; empty outside `stale`                                                           |
 | `reason`             | Human-readable stale/disabled explanation; empty otherwise                                                             |
 

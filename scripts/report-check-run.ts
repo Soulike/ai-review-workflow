@@ -10,7 +10,7 @@ Update an existing AI Review Check Run on the consumer repository.
   --verdict VERDICT       AI_REVIEW_VERDICT: approved or needs-change (ready)
   --error CODE|TEXT       AI_REVIEW_ERROR: #64 error (safe details only for invalid-config)
   --error-code CODE       AI_REVIEW_ERROR_CODE: #64 stable error code, if available
-  --error-field FIELD     AI_REVIEW_ERROR_FIELD: exact configuration field
+  --error-field FIELD     AI_REVIEW_ERROR_FIELD: configuration field diagnostic
   --reason REASON         AI_REVIEW_STALE_REASON: draft, closed, merged, head-mismatch
   --mode MODE             AI_REVIEW_MODE: incremental or full
   --force-full BOOL       AI_REVIEW_FORCE_FULL: true/false; alternative to --mode

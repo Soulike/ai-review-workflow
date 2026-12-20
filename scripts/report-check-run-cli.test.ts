@@ -4,6 +4,10 @@ import http from "node:http";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import {
+  DispatchError,
+  parseRepositoryReviewConfig,
+} from "./lib/repository-review-config.ts";
 
 const execute = promisify(execFile);
 const entrypoint = fileURLToPath(
@@ -139,6 +143,74 @@ test("surfaces the exact validation failure, including an unknown field named to
         'Mode: incremental\nModel: gpt-6.1-sol\nFailure: repository review configuration validation failed. Invalid field: token; Unknown key "token".\nNext action: Fix the repository review configuration on the default branch (base), then click Re-run or push a commit.',
     },
   });
+});
+
+test("reports a whitespace-containing unknown configuration field from preparation to the Check Run", async (t) => {
+  const api = await fakeGitHub(t);
+  let diagnostic: DispatchError | undefined;
+  try {
+    parseRepositoryReviewConfig("reasoning effort: high");
+  } catch (error) {
+    assert.ok(error instanceof DispatchError);
+    diagnostic = error;
+  }
+  assert.ok(diagnostic);
+  assert.equal(diagnostic.field, "reasoning effort");
+  await run(api.url, [
+    ...baseArgs,
+    "--state",
+    "error",
+    "--error-code",
+    diagnostic.code,
+    "--error-field",
+    diagnostic.field,
+    "--error",
+    diagnostic.message,
+  ]);
+  assert.equal(api.requests.length, 1);
+  const request = api.requests[0];
+  assert.ok(
+    request &&
+      typeof request.body === "object" &&
+      request.body !== null &&
+      "output" in request.body,
+  );
+  assert.ok(
+    typeof request.body.output === "object" &&
+      request.body.output !== null &&
+      "summary" in request.body.output,
+  );
+  assert.match(
+    String(request.body.output.summary),
+    /Invalid field: reasoning effort; reasoning effort in \.github\/ai-review\.yml: unknown field/u,
+  );
+});
+
+test("reports a safe generic configuration failure when no diagnostic field is available", async (t) => {
+  const api = await fakeGitHub(t);
+  await run(api.url, [
+    ...baseArgs,
+    "--state",
+    "error",
+    "--error-code",
+    "invalid-config",
+  ]);
+  const request = api.requests[0];
+  assert.ok(
+    request &&
+      typeof request.body === "object" &&
+      request.body !== null &&
+      "output" in request.body,
+  );
+  assert.ok(
+    typeof request.body.output === "object" &&
+      request.body.output !== null &&
+      "summary" in request.body.output,
+  );
+  assert.match(
+    String(request.body.output.summary),
+    /Invalid field: configuration; validation failed/u,
+  );
 });
 
 test("fails closed rather than publishing a ready verdict when an explicit failure is also supplied", async (t) => {
@@ -450,21 +522,6 @@ test("rejects malformed required inputs before any GitHub write", async (t) => {
         "error",
       ],
       /requires --error/u,
-    ],
-    [
-      [
-        "--repo",
-        "octo/repo",
-        "--check-run-id",
-        "456",
-        "--details-url",
-        detailsUrl,
-        "--state",
-        "error",
-        "--error-code",
-        "invalid-config",
-      ],
-      /requires an error field/u,
     ],
     [
       [
