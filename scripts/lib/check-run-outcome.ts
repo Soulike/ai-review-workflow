@@ -1,7 +1,9 @@
 import { parseArgs } from "node:util";
+import { Octokit } from "@octokit/rest";
 
 export const CHECK_RUN_NAME = "AI Review";
 export const DEFAULT_GITHUB_API_URL = "https://api.github.com";
+const USER_AGENT = "Soulike-ai-review-workflow";
 
 export type CheckRunOutcome =
   | {
@@ -187,14 +189,9 @@ function validateMode(mode: string | undefined): string | undefined {
   return mode;
 }
 
-function validateModel(model: string | undefined): string | undefined {
+function sanitizeModel(model: string | undefined): string | undefined {
   if (model === undefined) return undefined;
-  if (!modelPattern.test(model)) {
-    throw new Error(
-      "Model must be a non-empty model identifier without whitespace or control characters.",
-    );
-  }
-  return model;
+  return modelPattern.test(model) ? model : undefined;
 }
 
 function validateField(field: string | undefined): string | undefined {
@@ -410,7 +407,7 @@ export function checkRunOutcome(
 ): CheckRunUpdate {
   const url = validateDetailsUrl(detailsUrl);
   const mode = validateMode(context.mode);
-  const model = validateModel(context.model);
+  const model = sanitizeModel(context.model);
   const safeContext = {
     ...(mode === undefined ? {} : { mode }),
     ...(model === undefined ? {} : { model }),
@@ -616,28 +613,55 @@ export async function reportCheckRun(
     options.context ?? {},
     options.detailsUrl,
   );
-  const url = `${apiUrl}/repos/${repository}/check-runs/${id}`;
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method: "PATCH",
-      headers: {
-        accept: "application/vnd.github+json",
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-        "x-github-api-version": "2022-11-28",
-      },
-      body: JSON.stringify(update),
+  const [owner, repo] = repository.split("/");
+  if (owner === undefined || repo === undefined) {
+    throw new Error("Repository must be a GitHub owner/repo slug.");
+  }
+  const octokit = new Octokit({
+    auth: token,
+    baseUrl: apiUrl,
+    userAgent: USER_AGENT,
+    request: {
       redirect: "error",
       signal: AbortSignal.timeout(30_000),
+    },
+    log: {
+      debug: () => {},
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+    },
+  });
+  let failed = false;
+  let status: number | undefined;
+  try {
+    await octokit.rest.checks.update({
+      owner,
+      repo,
+      check_run_id: Number(id),
+      status: update.status,
+      conclusion: update.conclusion,
+      details_url: update.details_url,
+      output: update.output,
     });
-    await response.text();
-  } catch {
-    throw new Error(
-      `Unable to complete the GitHub API update for Check Run ${id}; check connectivity and inspect the Check Run before retrying.`,
-    );
+  } catch (error: unknown) {
+    failed = true;
+    status =
+      typeof error === "object" &&
+      error !== null &&
+      "status" in error &&
+      typeof error.status === "number" &&
+      "response" in error &&
+      error.response !== undefined
+        ? error.status
+        : undefined;
   }
-  if (!response.ok) {
+  if (failed) {
+    if (status === undefined) {
+      throw new Error(
+        `Unable to complete the GitHub API update for Check Run ${id}; check connectivity and inspect the Check Run before retrying.`,
+      );
+    }
     const hints: Record<number, string> = {
       401: "verify the installation token",
       403: "verify the installation token has checks: write and repository access",
@@ -646,7 +670,7 @@ export async function reportCheckRun(
       429: "wait for GitHub API rate limits to reset before retrying",
     };
     throw new Error(
-      `GitHub API rejected Check Run ${id} (HTTP ${response.status}); ${hints[response.status] ?? "inspect GitHub API availability and retry"}.`,
+      `GitHub API rejected Check Run ${id} (HTTP ${status}); ${hints[status] ?? "inspect GitHub API availability and retry"}.`,
     );
   }
   return update;

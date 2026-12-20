@@ -1,3 +1,5 @@
+import { Octokit } from "@octokit/rest";
+
 export type EngineStage =
   "engine" | "threat-detection" | "comment-memory" | "publication";
 
@@ -53,32 +55,71 @@ export async function fetchEngineStage(
   run: string,
   token: string,
 ): Promise<EngineStage | undefined> {
-  const jobs: unknown[] = [];
-  for (let page = 1; ; page++) {
-    const url = new URL(
-      `${api.replace(/\/+$/u, "")}/repos/${repository}/actions/runs/${encodeURIComponent(run)}/jobs`,
-    );
-    url.searchParams.set("per_page", "100");
-    url.searchParams.set("page", String(page));
-    const response = await fetch(url, {
-      headers: {
-        authorization: `Bearer ${token}`,
-        accept: "application/vnd.github+json",
-        "x-github-api-version": "2022-11-28",
-      },
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok)
-      throw new Error(`GitHub Actions job lookup failed (${response.status}).`);
-    const data: unknown = await response.json();
-    if (
-      typeof data !== "object" ||
-      data === null ||
-      !("jobs" in data) ||
-      !Array.isArray(data.jobs)
-    )
-      throw new Error("GitHub Actions returned invalid jobs.");
-    jobs.push(...data.jobs);
-    if (data.jobs.length < 100) return engineStage(jobs);
+  const [owner, repo, extra] = repository.split("/");
+  if (!owner || !repo || extra !== undefined) {
+    throw new Error("Repository must be a GitHub owner/repo slug.");
   }
+  const runId = Number(run);
+  if (!/^[1-9][0-9]*$/u.test(run) || !Number.isSafeInteger(runId)) {
+    throw new Error("Workflow run ID must be a positive integer.");
+  }
+  const octokit = new Octokit({
+    auth: token,
+    baseUrl: api.replace(/\/+$/u, ""),
+    userAgent: "Soulike-ai-review-workflow",
+    request: {
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+    },
+    log: {
+      debug: () => {},
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+    },
+  });
+  const jobs: unknown[] = [];
+  let failed = false;
+  let status: number | undefined;
+  try {
+    for await (const page of octokit.paginate.iterator(
+      octokit.rest.actions.listJobsForWorkflowRun,
+      {
+        owner,
+        repo,
+        run_id: runId,
+        per_page: 100,
+      },
+    )) {
+      const raw: unknown = page.data;
+      const items: unknown[] = Array.isArray(raw)
+        ? raw
+        : typeof raw === "object" &&
+            raw !== null &&
+            "jobs" in raw &&
+            Array.isArray(raw.jobs)
+          ? raw.jobs
+          : [];
+      jobs.push(...items);
+    }
+  } catch (error: unknown) {
+    failed = true;
+    status =
+      typeof error === "object" &&
+      error !== null &&
+      "status" in error &&
+      typeof error.status === "number" &&
+      "response" in error &&
+      error.response !== undefined
+        ? error.status
+        : undefined;
+  }
+  if (failed) {
+    throw new Error(
+      status === undefined
+        ? "GitHub Actions job lookup failed."
+        : `GitHub Actions job lookup failed (${status}).`,
+    );
+  }
+  return engineStage(jobs);
 }

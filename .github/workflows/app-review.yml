@@ -184,6 +184,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "lts/*"
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: package.json
+      - name: Install reporting dependencies
+        run: pnpm install --prod --frozen-lockfile --ignore-scripts
       - name: Resolve consumer owner and name
         id: target
         env:
@@ -255,7 +260,7 @@ jobs:
           AI_REVIEW_STATE: ${{ steps.outcome.outputs.state || 'error' }}
           AI_REVIEW_VERDICT: ${{ steps.outcome.outputs.verdict }}
           AI_REVIEW_ERROR: ${{ steps.outcome.outputs.error }}
-          AI_REVIEW_ERROR_CODE: ${{ steps.outcome.outputs.error_code || 'dispatch' }}
+          AI_REVIEW_ERROR_CODE: ${{ steps.outcome.outputs.error_code || ((steps.outcome.outputs.state || 'error') == 'error' && 'dispatch' || '') }}
           AI_REVIEW_ERROR_FIELD: ${{ steps.outcome.outputs.error_field }}
           AI_REVIEW_STALE_REASON: ${{ steps.outcome.outputs.stale_reason }}
           AI_REVIEW_MODE: ${{ steps.outcome.outputs.mode }}

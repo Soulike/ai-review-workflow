@@ -103,9 +103,11 @@ test("reports an approved review to the pinned Check Run with public Actions det
   assert.ok(request);
   assert.equal(request.method, "PATCH");
   assert.equal(request.url, "/repos/octo/repo/check-runs/456");
-  assert.equal(request.headers.authorization, "Bearer installation-token");
-  assert.equal(request.headers.accept, "application/vnd.github+json");
-  assert.equal(request.headers["x-github-api-version"], "2022-11-28");
+  assert.match(
+    request.headers.authorization ?? "",
+    /^(?:bearer|token) installation-token$/iu,
+  );
+  assert.match(request.headers.accept ?? "", /application\/vnd\.github/u);
   assert.deepEqual(request.body, {
     status: "completed",
     conclusion: "success",
@@ -612,4 +614,58 @@ test("wires environment inputs and --help without requiring credentials", async 
   assert.match(help.stdout, /--check-run-id/u);
   assert.match(help.stdout, /AI_REVIEW_STATE/u);
   assert.match(help.stdout, /invalid-config/u);
+});
+
+test("reports disabled and error outcomes cleanly when configured model text is outside strict identifier syntax", async (t) => {
+  const parsed = parseRepositoryReviewConfig(
+    "enabled: false\nmodel: my model\n",
+  );
+  assert.equal(parsed.enabled, false);
+  assert.equal(parsed.model, "my model");
+
+  for (const scenario of [
+    {
+      args: ["--state", "disabled", "--model", parsed.model],
+      conclusion: "skipped",
+      title: "AI Review: disabled on base",
+    },
+    {
+      args: [
+        "--state",
+        "error",
+        "--error-code",
+        "engine",
+        "--model",
+        parsed.model,
+      ],
+      conclusion: "failure",
+      title: "AI Review: engine failed",
+    },
+  ]) {
+    const api = await fakeGitHub(t);
+    await run(api.url, [
+      "--repo",
+      "octo/repo",
+      "--check-run-id",
+      "456",
+      "--details-url",
+      detailsUrl,
+      ...scenario.args,
+    ]);
+    assert.equal(api.requests.length, 1);
+    const body = api.requests[0]?.body;
+    assert.ok(
+      body !== null &&
+        typeof body === "object" &&
+        "conclusion" in body &&
+        "output" in body &&
+        body.output !== null &&
+        typeof body.output === "object" &&
+        "title" in body.output &&
+        "summary" in body.output,
+    );
+    assert.equal(body.conclusion, scenario.conclusion);
+    assert.equal(body.output.title, scenario.title);
+    assert.match(String(body.output.summary), /Model: not available/u);
+  }
 });
