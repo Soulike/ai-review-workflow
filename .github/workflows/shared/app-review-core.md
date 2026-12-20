@@ -76,8 +76,7 @@ pre-agent-steps:
   - name: Verify comment-memory origin
     env:
       GITHUB_TOKEN: ${{ steps.github-mcp-app-token.outputs.token }}
-      GITHUB_REPOSITORY: ${{ inputs.repo }}
-      GITHUB_API_URL: ${{ github.api_url }}
+      AI_REVIEW_REPOSITORY: ${{ inputs.repo }}
       AI_REVIEW_PR_NUMBER: ${{ inputs.pr_number }}
       AI_REVIEW_TRUSTED_BOT_LOGIN: ${{ vars.AI_REVIEW_APP_SLUG }}[bot]
     run: node workflow/scripts/verify-comment-memory.ts
@@ -85,8 +84,7 @@ pre-agent-steps:
     id: review-evidence
     env:
       GITHUB_TOKEN: ${{ steps.github-mcp-app-token.outputs.token }}
-      GITHUB_REPOSITORY: ${{ inputs.repo }}
-      GITHUB_API_URL: ${{ github.api_url }}
+      AI_REVIEW_REPOSITORY: ${{ inputs.repo }}
       AI_REVIEW_MODEL: ${{ inputs.model }}
       AI_REVIEW_REASONING_EFFORT: ${{ inputs.reasoning-effort }}
       AI_REVIEW_PROMPT_PATH: ${{ inputs.review-prompt-path }}

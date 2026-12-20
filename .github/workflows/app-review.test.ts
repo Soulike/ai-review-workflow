@@ -254,6 +254,14 @@ test("App engines preserve native v1.2.2 scoping, backend parity and output tran
           item.get("name") === "Check out trusted root instructions",
       ),
     );
+    const verifyMemory = step(agentSteps, "Verify comment-memory origin");
+    assert.ok(isMap(verifyMemory));
+    assert.equal(
+      verifyMemory.getIn(["env", "AI_REVIEW_REPOSITORY"]),
+      "${{ inputs.repo }}",
+    );
+    assert.ok(!verifyMemory.hasIn(["env", "GITHUB_REPOSITORY"]));
+    assert.ok(!verifyMemory.hasIn(["env", "GITHUB_API_URL"]));
     const prepare = step(agentSteps, "Prepare trusted review evidence");
     assert.ok(isMap(prepare));
     assert.equal(
@@ -261,9 +269,11 @@ test("App engines preserve native v1.2.2 scoping, backend parity and output tran
       'node workflow/scripts/prepare-review.ts --repository-root consumer --workspace-root "$GITHUB_WORKSPACE" --skip-comment-memory',
     );
     assert.equal(
-      prepare.getIn(["env", "GITHUB_REPOSITORY"]),
+      prepare.getIn(["env", "AI_REVIEW_REPOSITORY"]),
       "${{ inputs.repo }}",
     );
+    assert.ok(!prepare.hasIn(["env", "GITHUB_REPOSITORY"]));
+    assert.ok(!prepare.hasIn(["env", "GITHUB_API_URL"]));
     assert.equal(
       prepare.getIn(["env", "AI_REVIEW_BASE_SHA"]),
       "${{ inputs.base_sha }}",

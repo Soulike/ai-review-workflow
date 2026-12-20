@@ -1,6 +1,7 @@
 import { verifyAndCleanCommentMemory } from "./lib/comment-memory.ts";
 
-const repository = process.env.GITHUB_REPOSITORY ?? "";
+const repository =
+  process.env.AI_REVIEW_REPOSITORY ?? process.env.GITHUB_REPOSITORY ?? "";
 const number = Number(process.env.AI_REVIEW_PR_NUMBER);
 const token = process.env.GITHUB_TOKEN ?? "";
 const result = await verifyAndCleanCommentMemory({
