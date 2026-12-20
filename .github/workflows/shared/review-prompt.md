@@ -209,11 +209,6 @@ completed review (never append logs).
     `ai_review_gate` verify applied publication, and the next run's
     `prior_review_id` provenance check and `pending` `Ref` backfill reconcile
     published GitHub IDs.
-- **CI metadata footer:** Inside `workflow-review-pull-request`'s compact
-  metadata footer, include the `🤖 AI review` prefix, clickable reviewed `head`
-  commit link, active model identifier, and applied `consumer:<id>` checklist
-  IDs alongside built-ins, wrapping the visible status line concisely inside
-  `<sub>...</sub>`.
 - **Structured verdict and completion boundary:** Call `record_review_verdict`
   once with `needs-change` whenever `workflow-review-pull-request` recommends
   changes (any open blocking finding, new or carried over); otherwise
