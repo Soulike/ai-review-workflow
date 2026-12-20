@@ -73,13 +73,17 @@ imports:
   - shared/app-review-prompt.md
 
 # Placed in entry workflows because gh-aw v1.2.2 only imports sandbox.agent.mounts
-# from shared files; gh-aw-mcpg omits CodeQL from its built-in trusted bots, so
-# both the REST login ([bot]) and GraphQL login (get_review_comments) are needed.
+# from shared files and requires literal ASCII identities in trusted-bots (no
+# expressions). Both REST ([bot]) and GraphQL (non-[bot]) logins are listed so
+# gh-aw-mcpg treats CodeQL and the Private GitHub App's own prior reviews as
+# approved during incremental reviews.
 sandbox:
   mcp:
     trusted-bots:
       - github-advanced-security[bot]
       - github-advanced-security
+      - soulike-s-ai-reviewer[bot]
+      - soulike-s-ai-reviewer
 
 mcp-servers:
   tavily:

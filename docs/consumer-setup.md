@@ -186,15 +186,15 @@ can mint other permitted tokens. See [Worker token boundaries](../worker/README.
 
 Central GitHub Actions settings (never consumer settings):
 
-| Kind     | Name                        | Use                                                      |
-| -------- | --------------------------- | -------------------------------------------------------- |
-| Variable | `AI_REVIEW_APP_CLIENT_ID`   | App client ID for Actions token minting (not numeric ID) |
-| Variable | `AI_REVIEW_APP_SLUG`        | App URL slug, also used to authenticate `<slug>[bot]`    |
-| Secret   | `AI_REVIEW_APP_PRIVATE_KEY` | Same PEM as the Worker; used by Actions token minting    |
-| Secret   | `DEEPSEEK_API_KEY`          | Preferred search MCP; at least one search key required   |
-| Secret   | `TAVILY_API_KEY`            | Fallback search MCP                                      |
-| Secret   | `CLOUDFLARE_API_TOKEN`      | Workers Scripts: Edit for the intended account           |
-| Secret   | `CLOUDFLARE_ACCOUNT_ID`     | Intended Cloudflare account                              |
+| Kind     | Name                        | Use                                                                                                                                        |
+| -------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Variable | `AI_REVIEW_APP_CLIENT_ID`   | App client ID for Actions token minting (not numeric ID)                                                                                   |
+| Variable | `AI_REVIEW_APP_SLUG`        | App URL slug; authenticates `<slug>[bot]` and must match literal `sandbox.mcp.trusted-bots` entries in `.github/workflows/app-review-*.md` |
+| Secret   | `AI_REVIEW_APP_PRIVATE_KEY` | Same PEM as the Worker; used by Actions token minting                                                                                      |
+| Secret   | `DEEPSEEK_API_KEY`          | Preferred search MCP; at least one search key required                                                                                     |
+| Secret   | `TAVILY_API_KEY`            | Fallback search MCP                                                                                                                        |
+| Secret   | `CLOUDFLARE_API_TOKEN`      | Workers Scripts: Edit for the intended account                                                                                             |
+| Secret   | `CLOUDFLARE_ACCOUNT_ID`     | Intended Cloudflare account                                                                                                                |
 
 Cloudflare Worker bindings:
 
