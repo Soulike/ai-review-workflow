@@ -6,6 +6,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   stat,
   writeFile,
@@ -15,6 +16,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import {
+  askConfirm,
   askPrompt,
   createStateStore,
   runCommand,
@@ -38,6 +40,20 @@ async function fixture(t: test.TestContext) {
   t.after(() => rm(directory, { recursive: true, force: true }));
   const cacheDir = join(directory, ".cache", "ai-review-provisioning");
   await mkdir(cacheDir, { recursive: true });
+  const wranglerPkgDir = join(directory, "worker", "node_modules", "wrangler");
+  await mkdir(wranglerPkgDir, { recursive: true });
+  await writeFile(
+    join(directory, "worker", "package.json"),
+    JSON.stringify({ name: "worker" }),
+  );
+  await writeFile(
+    join(wranglerPkgDir, "package.json"),
+    JSON.stringify({
+      name: "wrangler",
+      exports: { "./package.json": "./package.json" },
+      bin: { wrangler: "./dist/custom-wrangler.js" },
+    }),
+  );
   const state = await createStateStore(join(cacheDir, "state.json"));
   const calls: Array<{
     command: string;
@@ -201,12 +217,12 @@ test("wizard runs ordered stages and invokes pinned Wrangler directly through No
     },
   );
   const wranglerBin = join(
-    directory,
+    await realpath(directory),
     "worker",
     "node_modules",
     "wrangler",
-    "bin",
-    "wrangler.js",
+    "dist",
+    "custom-wrangler.js",
   );
   const wrangler = calls.filter(({ command }) => command === process.execPath);
   assert.deepEqual(
@@ -398,29 +414,38 @@ test("prompt seam keeps TTY secrets hidden when stdout is piped and rejects EOF 
     return { input, output, rawModes };
   };
 
-  // Secret prompt wires password() even when stdout is redirected (non-TTY).
-  const secretCase = makeTty();
+  // Successive text -> confirm -> secret prompts keep working on the same TTY
+  // stream (input.resume() restarts reading after the prior prompt's pause())
+  // while keeping secret input hidden even when stdout is redirected.
+  const tty = makeTty();
   let displayed = "";
-  secretCase.output.setEncoding("utf8").on("data", (chunk: string) => {
+  tty.output.setEncoding("utf8").on("data", (chunk: string) => {
     displayed += chunk;
   });
-  const pending = askPrompt(secretCase.input, secretCase.output, options);
-  secretCase.input.write("private-value\r");
-  assert.equal(await pending, "private-value");
+  const firstPrompt = askPrompt(tty.input, tty.output, {
+    ...options,
+    prompt: "Pilot:",
+    secret: false,
+  });
+  tty.input.write("Soulike/pilot\r");
+  assert.equal(await firstPrompt, "Soulike/pilot");
+
+  const confirmPrompt = askConfirm(tty.input, tty.output, "Continue?");
+  tty.input.write("y\r");
+  assert.equal(await confirmPrompt, true);
+
+  const secretPrompt = askPrompt(tty.input, tty.output, options);
+  tty.input.write("private-value\r");
+  assert.equal(await secretPrompt, "private-value");
   assert.doesNotMatch(displayed, /private-value/u);
-  assert.equal(secretCase.rawModes.at(-1), false);
+  assert.equal(tty.rawModes.at(-1), false);
 
   // Between-prompt EOF on an already-ended TTY stream rejects immediately.
-  const ended = new Promise<void>((resolve) =>
-    secretCase.input.once("end", resolve),
-  );
-  secretCase.input.end();
-  secretCase.input.resume();
+  const ended = new Promise<void>((resolve) => tty.input.once("end", resolve));
+  tty.input.end();
+  tty.input.resume();
   await ended;
-  await assert.rejects(
-    askPrompt(secretCase.input, secretCase.output, options),
-    /EOF/iu,
-  );
+  await assert.rejects(askPrompt(tty.input, tty.output, options), /EOF/iu);
 
   // Stream error aborts cleanly and restores raw mode without crashing.
   const errCase = makeTty();

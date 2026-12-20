@@ -14,6 +14,8 @@ import {
 const root = fileURLToPath(new URL("../", import.meta.url));
 
 export interface BrowserProcess {
+  readonly exitCode?: number | null;
+  readonly signalCode?: NodeJS.Signals | null;
   once(event: "error", listener: (error: Error) => void): unknown;
   once(
     event: "exit",
@@ -40,18 +42,29 @@ export async function openUrl(
     return;
   }
   output(`Opening ${url} (open it manually if the browser does not launch).`);
+  const reportExit = (
+    code: number | null,
+    signal: NodeJS.Signals | null = null,
+  ) => {
+    if (code !== 0) {
+      warn(
+        `Browser launcher exited ${code ?? signal ?? "without a status"}; open manually: ${url}`,
+      );
+    }
+  };
   try {
     const child = await opener(url);
+    if (
+      (child.exitCode !== undefined && child.exitCode !== null) ||
+      (child.signalCode !== undefined && child.signalCode !== null)
+    ) {
+      reportExit(child.exitCode ?? null, child.signalCode ?? null);
+      return;
+    }
     child.once("error", (error: Error) => {
       warn(`Could not open ${url}: ${error.message}`);
     });
-    child.once("exit", (code: number | null) => {
-      if (code !== 0) {
-        warn(
-          `Browser launcher exited ${code ?? "without a status"}; open manually: ${url}`,
-        );
-      }
-    });
+    child.once("exit", reportExit);
   } catch (error) {
     warn(
       `Could not open ${url}: ${error instanceof Error ? error.message : String(error)}`,

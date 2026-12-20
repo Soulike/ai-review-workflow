@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createPrivateKey } from "node:crypto";
-import { mkdir, open, realpath } from "node:fs/promises";
+import { mkdir, open, readFile, realpath } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { PassThrough, type Readable, type Writable } from "node:stream";
 import {
@@ -149,11 +150,13 @@ async function runClackPrompt<T extends string | boolean>(
   input.once("close", onEnd);
   input.once("error", onError);
   try {
-    const value = await run({
+    const pending = run({
       input: proxy,
       output,
       signal: controller.signal,
     });
+    input.resume();
+    const value = await pending;
     if (streamFailure !== undefined) throw streamFailure;
     if (value === CANCEL_SYMBOL || isCancel(value)) {
       throw new Error("Setup cancelled before an answer was provided.");
@@ -364,6 +367,30 @@ async function isIgnoredStatePath(
   }
 }
 
+async function resolveWranglerBin(workerDir: string): Promise<string> {
+  const manifestPath = createRequire(join(workerDir, "package.json")).resolve(
+    "wrangler/package.json",
+  );
+  const manifest: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
+  const bin =
+    typeof manifest === "object" && manifest !== null && "bin" in manifest
+      ? manifest.bin
+      : undefined;
+  const entry =
+    typeof bin === "string"
+      ? bin
+      : typeof bin === "object" &&
+          bin !== null &&
+          "wrangler" in bin &&
+          typeof bin.wrangler === "string"
+        ? bin.wrangler
+        : undefined;
+  if (!entry) {
+    failure(`Missing bin.wrangler entry in ${manifestPath}.`);
+  }
+  return resolve(dirname(manifestPath), entry);
+}
+
 function missingCommand(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
@@ -453,23 +480,22 @@ export async function runSetupWizard(
     }
   }
 
-  function wrangler(args: string[], input?: string): Promise<CommandResult> {
+  let wranglerBinPromise: Promise<string> | undefined;
+  async function wrangler(
+    args: string[],
+    input?: string,
+  ): Promise<CommandResult> {
     const workerDir = join(root, "worker");
-    return host.run(
-      process.execPath,
-      [
-        join(workerDir, "node_modules", "wrangler", "bin", "wrangler.js"),
-        ...args,
-      ],
-      {
-        cwd: workerDir,
-        ...(input === undefined ? {} : { input }),
-        env: {
-          CLOUDFLARE_ACCOUNT_ID: state.get("CLOUDFLARE_ACCOUNT_ID") ?? "",
-          CLOUDFLARE_API_TOKEN: state.get("CLOUDFLARE_API_TOKEN") ?? "",
-        },
+    wranglerBinPromise ??= resolveWranglerBin(workerDir);
+    const wranglerBin = await wranglerBinPromise;
+    return host.run(process.execPath, [wranglerBin, ...args], {
+      cwd: workerDir,
+      ...(input === undefined ? {} : { input }),
+      env: {
+        CLOUDFLARE_ACCOUNT_ID: state.get("CLOUDFLARE_ACCOUNT_ID") ?? "",
+        CLOUDFLARE_API_TOKEN: state.get("CLOUDFLARE_API_TOKEN") ?? "",
       },
-    );
+    });
   }
 
   const guaranteedIgnored = await isIgnoredStatePath(root, state.path);

@@ -19,6 +19,12 @@ test("browser adapter prints destination and warns on opener failure", async () 
     interactive: true,
     output: () => {},
     warn: (message) => warnings.push(message),
+    opener: async () => Object.assign(new EventEmitter(), { exitCode: 2 }),
+  });
+  await openUrl(url, {
+    interactive: true,
+    output: () => {},
+    warn: (message) => warnings.push(message),
     opener: async () => {
       throw new Error("no display");
     },
@@ -28,6 +34,7 @@ test("browser adapter prints destination and warns on opener failure", async () 
   ]);
   assert.deepEqual(warnings, [
     `Browser launcher exited 3; open manually: ${url}`,
+    `Browser launcher exited 2; open manually: ${url}`,
     `Could not open ${url}: no display`,
   ]);
 });
