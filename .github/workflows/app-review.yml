@@ -1,0 +1,249 @@
+name: App AI review
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        type: string
+        required: true
+      pr_number:
+        type: string
+        required: true
+      base_sha:
+        type: string
+        required: true
+      head_sha:
+        type: string
+        required: true
+      check_run_id:
+        type: string
+        required: true
+      force_full:
+        type: boolean
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: app-review-${{ inputs.repo }}-${{ inputs.pr_number }}
+  cancel-in-progress: true
+
+jobs:
+  prepare_dispatch:
+    name: Prepare App dispatch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      state: ${{ steps.dispatch.outputs.state }}
+      search_backend: ${{ steps.dispatch.outputs.search_backend }}
+      repo_owner: ${{ steps.target.outputs.repo_owner }}
+      repo_name: ${{ steps.target.outputs.repo_name }}
+      model: ${{ steps.dispatch.outputs.model }}
+      reasoning_effort: ${{ steps.dispatch.outputs.reasoning_effort }}
+      review_prompt_path: ${{ steps.dispatch.outputs.review_prompt_path }}
+      checklists_path: ${{ steps.dispatch.outputs.checklists_path }}
+      network_allowed: ${{ steps.dispatch.outputs.network_allowed }}
+      force_full: ${{ steps.dispatch.outputs.force_full }}
+      error: ${{ steps.dispatch.outputs.error }}
+      error_code: ${{ steps.dispatch.outputs.error_code }}
+      error_field: ${{ steps.dispatch.outputs.error_field }}
+      stale_reason: ${{ steps.dispatch.outputs.stale_reason }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: package.json
+      - name: Install dispatch dependencies
+        run: pnpm install --prod --frozen-lockfile --ignore-scripts
+      - name: Resolve consumer owner and name
+        id: target
+        env:
+          AI_REVIEW_REPO: ${{ inputs.repo }}
+        run: |
+          if [[ "$AI_REVIEW_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "repo_owner=${AI_REVIEW_REPO%%/*}" >> "$GITHUB_OUTPUT"
+            echo "repo_name=${AI_REVIEW_REPO#*/}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Mint consumer dispatch token
+        if: steps.target.outputs.repo_owner != '' && steps.target.outputs.repo_name != ''
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.AI_REVIEW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AI_REVIEW_APP_PRIVATE_KEY }}
+          owner: ${{ steps.target.outputs.repo_owner }}
+          repositories: ${{ steps.target.outputs.repo_name }}
+          permission-contents: read
+          permission-pull-requests: read
+      - name: Prepare App dispatch
+        if: always()
+        id: dispatch
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          AI_REVIEW_REPO: ${{ inputs.repo }}
+          AI_REVIEW_PR_NUMBER: ${{ inputs.pr_number }}
+          AI_REVIEW_BASE_SHA: ${{ inputs.base_sha }}
+          AI_REVIEW_HEAD_SHA: ${{ inputs.head_sha }}
+          AI_REVIEW_FORCE_FULL: ${{ inputs.force_full }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+        run: node scripts/prepare-dispatch.ts
+
+  engine_deepseek_web:
+    name: Engine (DeepSeek Web MCP)
+    needs: [prepare_dispatch]
+    if: needs.prepare_dispatch.outputs.state == 'ready' && needs.prepare_dispatch.outputs.search_backend == 'deepseek-web'
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      discussions: read
+      issues: write
+      pull-requests: write
+      security-events: read
+      statuses: read
+      vulnerability-alerts: read
+      copilot-requests: write
+    uses: ./.github/workflows/app-review-deepseek-web.lock.yml
+    with:
+      repo: ${{ inputs.repo }}
+      repo_owner: ${{ needs.prepare_dispatch.outputs.repo_owner }}
+      repo_name: ${{ needs.prepare_dispatch.outputs.repo_name }}
+      pr_number: ${{ inputs.pr_number }}
+      base_sha: ${{ inputs.base_sha }}
+      head_sha: ${{ inputs.head_sha }}
+      model: ${{ needs.prepare_dispatch.outputs.model }}
+      reasoning-effort: ${{ needs.prepare_dispatch.outputs.reasoning_effort }}
+      review-prompt-path: ${{ needs.prepare_dispatch.outputs.review_prompt_path }}
+      checklists-path: ${{ needs.prepare_dispatch.outputs.checklists_path }}
+      network_allowed: ${{ needs.prepare_dispatch.outputs.network_allowed }}
+      force-full: ${{ fromJSON(needs.prepare_dispatch.outputs.force_full) }}
+    secrets:
+      AI_REVIEW_APP_PRIVATE_KEY: ${{ secrets.AI_REVIEW_APP_PRIVATE_KEY }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+
+  engine_tavily:
+    name: Engine (Tavily MCP)
+    needs: [prepare_dispatch]
+    if: needs.prepare_dispatch.outputs.state == 'ready' && needs.prepare_dispatch.outputs.search_backend == 'tavily'
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      discussions: read
+      issues: write
+      pull-requests: write
+      security-events: read
+      statuses: read
+      vulnerability-alerts: read
+      copilot-requests: write
+    uses: ./.github/workflows/app-review-tavily.lock.yml
+    with:
+      repo: ${{ inputs.repo }}
+      repo_owner: ${{ needs.prepare_dispatch.outputs.repo_owner }}
+      repo_name: ${{ needs.prepare_dispatch.outputs.repo_name }}
+      pr_number: ${{ inputs.pr_number }}
+      base_sha: ${{ inputs.base_sha }}
+      head_sha: ${{ inputs.head_sha }}
+      model: ${{ needs.prepare_dispatch.outputs.model }}
+      reasoning-effort: ${{ needs.prepare_dispatch.outputs.reasoning_effort }}
+      review-prompt-path: ${{ needs.prepare_dispatch.outputs.review_prompt_path }}
+      checklists-path: ${{ needs.prepare_dispatch.outputs.checklists_path }}
+      network_allowed: ${{ needs.prepare_dispatch.outputs.network_allowed }}
+      force-full: ${{ fromJSON(needs.prepare_dispatch.outputs.force_full) }}
+    secrets:
+      AI_REVIEW_APP_PRIVATE_KEY: ${{ secrets.AI_REVIEW_APP_PRIVATE_KEY }}
+      TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+
+  report_check_run:
+    name: Report consumer AI Review Check Run
+    if: always()
+    needs: [prepare_dispatch, engine_deepseek_web, engine_tavily]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+      - name: Resolve consumer owner and name
+        id: target
+        env:
+          AI_REVIEW_REPO: ${{ inputs.repo }}
+        run: |
+          if [[ "$AI_REVIEW_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "repo_owner=${AI_REVIEW_REPO%%/*}" >> "$GITHUB_OUTPUT"
+            echo "repo_name=${AI_REVIEW_REPO#*/}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Mint consumer Check Run token
+        if: steps.target.outputs.repo_owner != '' && steps.target.outputs.repo_name != ''
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.AI_REVIEW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AI_REVIEW_APP_PRIVATE_KEY }}
+          owner: ${{ steps.target.outputs.repo_owner }}
+          repositories: ${{ steps.target.outputs.repo_name }}
+          permission-checks: write
+      - name: Locate selected engine verdict
+        id: artifact
+        if: needs.prepare_dispatch.outputs.state == 'ready' && (needs.engine_deepseek_web.result == 'success' || needs.engine_tavily.result == 'success')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name=$(gh api --paginate --slurp "/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" \
+            --jq '[.[].artifacts[] | select(.expired == false) | select(.name | test("^[0-9a-f]{8}-review-result$"))] | sort_by(.created_at) | if length == 0 then "" else .[-1].name end')
+          if [[ -z "$name" ]]; then
+            echo "::error::Expected a selected engine verdict artifact in the current run."
+            exit 1
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: Download selected engine verdict
+        if: steps.artifact.outputs.name != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ runner.temp }}/app-review-result
+      - name: Resolve consumer reporting outcome
+        if: always()
+        id: outcome
+        env:
+          AI_REVIEW_STATE: ${{ needs.prepare_dispatch.outputs.state }}
+          AI_REVIEW_DISPATCH_RESULT: ${{ needs.prepare_dispatch.result }}
+          AI_REVIEW_BACKEND: ${{ needs.prepare_dispatch.outputs.search_backend }}
+          AI_REVIEW_DEEPSEEK_RESULT: ${{ needs.engine_deepseek_web.result }}
+          AI_REVIEW_TAVILY_RESULT: ${{ needs.engine_tavily.result }}
+          AI_REVIEW_ERROR: ${{ needs.prepare_dispatch.outputs.error }}
+          AI_REVIEW_ERROR_CODE: ${{ needs.prepare_dispatch.outputs.error_code }}
+          AI_REVIEW_ERROR_FIELD: ${{ needs.prepare_dispatch.outputs.error_field }}
+          AI_REVIEW_STALE_REASON: ${{ needs.prepare_dispatch.outputs.stale_reason }}
+          AI_REVIEW_RESULT_FILE: ${{ runner.temp }}/app-review-result/review-result.json
+        run: node scripts/app-review-outcome.ts
+      - name: Report consumer AI Review Check Run
+        if: always()
+        env:
+          AI_REVIEW_TOKEN: ${{ steps.app-token.outputs.token }}
+          AI_REVIEW_REPOSITORY: ${{ inputs.repo }}
+          AI_REVIEW_CHECK_RUN_ID: ${{ inputs.check_run_id }}
+          AI_REVIEW_STATE: ${{ steps.outcome.outputs.state || 'error' }}
+          AI_REVIEW_VERDICT: ${{ steps.outcome.outputs.verdict }}
+          AI_REVIEW_ERROR: ${{ steps.outcome.outputs.error }}
+          AI_REVIEW_ERROR_CODE: ${{ steps.outcome.outputs.error_code || 'dispatch' }}
+          AI_REVIEW_ERROR_FIELD: ${{ steps.outcome.outputs.error_field }}
+          AI_REVIEW_STALE_REASON: ${{ steps.outcome.outputs.stale_reason }}
+          AI_REVIEW_FORCE_FULL: ${{ inputs.force_full }}
+          AI_REVIEW_MODEL: ${{ needs.prepare_dispatch.outputs.model }}
+          AI_REVIEW_DETAILS_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/report-check-run.ts
