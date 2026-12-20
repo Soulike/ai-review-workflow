@@ -169,7 +169,7 @@ async function handle(
   const triggeringActor = actor(payload.sender);
   if (installationId === undefined || !triggeringActor)
     return response(400, "Invalid webhook sender or installation");
-  const token = await api.installationToken(installationId, repo);
+  const token = await api.consumerToken(installationId, repo);
   const permission = await api.permission(repo, token, triggeringActor);
   if (
     permission !== "admin" &&

@@ -88,6 +88,9 @@ async function fakeGitHub(
     runs?: Record<string, unknown>[];
     dispatchStatus?: number;
     tokenStatus?: number;
+    centralInstallationId?: number;
+    centralInstallationStatus?: number;
+    centralTokenStatus?: number;
     checkStatus?: number;
   } = {},
 ) {
@@ -114,14 +117,27 @@ async function fakeGitHub(
         response.writeHead(status, { "content-type": "application/json" });
         response.end(JSON.stringify(data));
       }
+      const repositories =
+        typeof body === "object" && body !== null && "repositories" in body
+          ? body.repositories
+          : undefined;
+      const centralScope =
+        Array.isArray(repositories) &&
+        repositories.includes("ai-review-workflow");
       if (url.pathname === "/app/installations/10/access_tokens") {
-        send(options.tokenStatus ?? 201, { token: "consumer-token" });
+        if (options.centralInstallationId === 10 && centralScope) {
+          send(options.centralTokenStatus ?? 201, { token: "central-token" });
+        } else {
+          send(options.tokenStatus ?? 201, { token: "consumer-token" });
+        }
       } else if (
         url.pathname === "/repos/Soulike/ai-review-workflow/installation"
       ) {
-        send(200, { id: 20 });
+        send(options.centralInstallationStatus ?? 200, {
+          id: options.centralInstallationId ?? 20,
+        });
       } else if (url.pathname === "/app/installations/20/access_tokens") {
-        send(201, { token: "central-token" });
+        send(options.centralTokenStatus ?? 201, { token: "central-token" });
       } else if (
         url.pathname === "/repos/acme/consumer/collaborators/alice/permission"
       ) {
@@ -285,7 +301,14 @@ test("dispatches an authorized public PR with an App JWT and separately scoped t
     ),
     true,
   );
-  assert.deepEqual(jwtCall.body, { repositories: ["consumer"] });
+  assert.deepEqual(jwtCall.body, {
+    repositories: ["consumer"],
+    permissions: {
+      checks: "write",
+      metadata: "read",
+      pull_requests: "read",
+    },
+  });
   assert.equal(
     calls.find((call) => call.path.endsWith("/collaborators/alice/permission"))
       ?.authorization,
@@ -321,6 +344,146 @@ test("dispatches an authorized public PR with an App JWT and separately scoped t
       force_full: "false",
     },
   });
+});
+
+test("webhook fields cannot select the central target or grant consumer Actions write, even on a shared installation", async (t) => {
+  const { calls, env } = await fakeGitHub(t, { centralInstallationId: 10 });
+  const response = await worker.fetch(
+    webhook(
+      "pull_request",
+      event("opened", {
+        pull_request: pr(),
+        repository: { ...repository, full_name: "attacker/other" },
+        workflow: "attacker.yml",
+        ref: "attacker",
+        target_repository: "attacker/other",
+        central_installation: { id: 999 },
+      }),
+    ),
+    env,
+  );
+  assert.equal(response.status, 200);
+  const tokenCalls = calls.filter((call) =>
+    call.path.endsWith("/access_tokens"),
+  );
+  assert.deepEqual(
+    tokenCalls.map((call) => call.path),
+    [
+      "/app/installations/10/access_tokens",
+      "/app/installations/10/access_tokens",
+    ],
+  );
+  assert.deepEqual(
+    tokenCalls.map((call) => call.body),
+    [
+      {
+        repositories: ["consumer"],
+        permissions: {
+          checks: "write",
+          metadata: "read",
+          pull_requests: "read",
+        },
+      },
+      {
+        repositories: ["ai-review-workflow"],
+        permissions: { actions: "write" },
+      },
+    ],
+  );
+  assert.equal(
+    calls.some(
+      (call) => call.path === "/repos/Soulike/ai-review-workflow/installation",
+    ),
+    true,
+  );
+  const dispatch = calls.find((call) => call.path.endsWith("/dispatches"));
+  assert(dispatch);
+  assert.equal(
+    dispatch.path,
+    "/repos/Soulike/ai-review-workflow/actions/workflows/app-review.yml/dispatches",
+  );
+  assert.equal(dispatch.authorization, "Bearer central-token");
+  assert.deepEqual(dispatch.body, {
+    ref: "main",
+    inputs: {
+      repo: "acme/consumer",
+      pr_number: "42",
+      base_sha: base,
+      head_sha: head,
+      check_run_id: "100",
+      force_full: "false",
+    },
+  });
+  assert.equal(
+    calls.some(
+      (call) => call.path.includes("attacker") || call.path.includes("999"),
+    ),
+    false,
+  );
+});
+
+test("fails closed when token acquisition fails without dispatch or a consumer Actions write token", async (t) => {
+  const consumer = await fakeGitHub(t, { tokenStatus: 422 });
+  const denied = await worker.fetch(
+    webhook("pull_request", event("opened", { pull_request: pr() })),
+    consumer.env,
+  );
+  assert.equal(denied.status, 502);
+  assert.equal(consumer.checks.size, 0);
+  assert.deepEqual(
+    consumer.calls.map((call) => call.path),
+    ["/app/installations/10/access_tokens"],
+  );
+  assert.deepEqual(consumer.calls[0]?.body, {
+    repositories: ["consumer"],
+    permissions: { checks: "write", metadata: "read", pull_requests: "read" },
+  });
+  for (const options of [
+    { centralInstallationStatus: 404 },
+    { centralTokenStatus: 422 },
+  ]) {
+    const central = await fakeGitHub(t, options);
+    const failed = await worker.fetch(
+      webhook("pull_request", event("opened", { pull_request: pr() })),
+      central.env,
+    );
+    assert.equal(failed.status, 502);
+    assert.equal(central.checks.get(100)?.conclusion, "failure");
+    assert.equal(
+      central.calls.some((call) => call.path.endsWith("/dispatches")),
+      false,
+    );
+    assert.deepEqual(
+      central.calls
+        .filter((call) => call.path.endsWith("/access_tokens"))
+        .map((call) => call.body),
+      "centralInstallationStatus" in options
+        ? [
+            {
+              repositories: ["consumer"],
+              permissions: {
+                checks: "write",
+                metadata: "read",
+                pull_requests: "read",
+              },
+            },
+          ]
+        : [
+            {
+              repositories: ["consumer"],
+              permissions: {
+                checks: "write",
+                metadata: "read",
+                pull_requests: "read",
+              },
+            },
+            {
+              repositories: ["ai-review-workflow"],
+              permissions: { actions: "write" },
+            },
+          ],
+    );
+  }
 });
 
 test("rejects non-public repositories and collaborators without write access without creating checks", async (t) => {
