@@ -68,7 +68,6 @@ not a published JavaScript library.
   ci.yml                           Candidate-code validation
   review.test.ts                   Executable workflow gate, consistency, and installer/launcher tests
 scripts/                           Commands launched by workflows or package.json
-  setup-app.ts                     Maintained, human-only provisioning wizard
   prepare-dispatch.ts              Checks live PR state and resolves base-only App configuration and search backend
   prepare-review.ts                Verifies base/head/merge-base and comment-memory origin, stages prompt, diff summary, optional consumer checklists, and hook
   subagent-guard-hook.ts           Executable Copilot CLI preToolUse guardrail hook for subagents
@@ -100,13 +99,7 @@ pnpm-workspace.yaml                Workspace boundary isolating workflow runtime
   Global App `Actions: write` is required for dispatch; only the fixed central
   token requests `actions: write`. Consumer tokens never request Actions write
   or Contents write; the App never has `contents: write`.
-- The [provisioning wizard](scripts/setup-app.ts) is repeatable and human-only.
-  Run it with `pnpm setup:app`. It uses `cf` for optional account discovery
-  from an existing login and pinned Worker Wrangler for deployments, public
-  variables, and secrets. Non-interactive invocations print URLs without
-  launching a browser. Do not execute the interactive setup in tests or CI;
-  validate with `pnpm typecheck` and `node --test scripts/setup-app.test.ts`,
-  which injects a fake host and never calls GitHub or Cloudflare.
+- Use the `setup-private-app` Skill for owner provisioning and operation.
 - Worker build/deploy dependencies belong only in `worker/`. Root
   `pnpm worker:check` runs Worker typecheck, lint, formatting, and tests;
   `pnpm --dir worker run build` is a Wrangler dry run. The deployment workflow
@@ -422,11 +415,9 @@ removing or consolidating a test.
 The App adds tests for base-pinned config/dispatch, Check Run reporting,
 central engine wiring, and Worker HTTP behavior. Worker tests use signed
 requests and a local fake GitHub HTTP server; they do not call Cloudflare.
-The wizard's static tests check mappings and stage ordering without starting
-the interactive script. Local tests cannot prove live GitHub webhook delivery,
-App permissions, Cloudflare deployment, or Copilot inference; use the
-[public pilot verification guide](docs/consumer-setup.md#operator-provisioning)
-for that human-operated boundary.
+Local tests cannot prove live GitHub webhook delivery, App permissions,
+Cloudflare deployment, or Copilot inference; use the `setup-private-app` Skill
+to verify that human-operated boundary.
 
 Do not duplicate workflow literals in Node assertions as a substitute for
 testing GitHub behavior. [`review.test.ts`](.github/workflows/review.test.ts) executes

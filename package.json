@@ -14,7 +14,6 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "worker:check": "pnpm --ignore-workspace --dir worker --config.verify-deps-before-run=false run check",
-    "setup:app": "node scripts/setup-app.ts",
     "preflight": "node scripts/preflight.ts",
     "workflows:compile": "node scripts/compile.ts",
     "tools:setup": "bash scripts/setup-ci-tools.sh",
@@ -29,11 +28,9 @@
     "yaml": "^2.9.0"
   },
   "devDependencies": {
-    "@clack/prompts": "^1.9.0",
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.13.3",
     "eslint": "^10.10.0",
-    "open": "^11.0.4",
     "prettier": "^3.9.6",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.69.0"

@@ -39,10 +39,7 @@ environment variables; Cloudflare provides the bindings to `fetch`.
 Set `GITHUB_APP_ID` and `AI_REVIEW_APP_SLUG` as public text variables.
 [`wrangler.jsonc`](wrangler.jsonc) enables `keep_vars: true` so automated
 deployments preserve these values. Secrets are never deleted by deployment.
-The [human provisioning wizard](../scripts/setup-app.ts) uses `cf` for
-optional account discovery and pinned Wrangler to deploy and set these
-variables; it sends secrets through Wrangler stdin. The dashboard remains a
-fallback.
+Use the `setup-private-app` Skill for owner provisioning and operation.
 
 ## Validation
 
@@ -68,5 +65,4 @@ requests.
 Configure the repository Actions secrets `CLOUDFLARE_API_TOKEN` (scoped to
 `Workers Scripts: Edit` for the intended account) and `CLOUDFLARE_ACCOUNT_ID`.
 `pnpm --dir worker run deploy` invokes Wrangler deployment for the central
-workflow; the wizard separately uses pinned Wrangler for explicitly confirmed
-one-time provisioning.
+workflow.

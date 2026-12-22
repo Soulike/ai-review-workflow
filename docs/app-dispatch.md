@@ -35,8 +35,8 @@ consumer repository for preparation, review publication, and Check Run reporting
 GitHub App `Actions: write` is global and required for `workflow_dispatch`;
 the fixed central dispatch token is narrowed to `actions: write` on only
 `Soulike/ai-review-workflow`. Consumer tokens never request Actions write or
-Contents write; the App never holds `contents: write`. See
-[operator provisioning and exact binding names](consumer-setup.md#operator-provisioning).
+Contents write; the App never holds `contents: write`. Use the
+`setup-private-app` Skill for operator provisioning.
 
 ## Check Run progress and final reporting
 
