@@ -65,5 +65,4 @@ requests.
 Configure the repository Actions secrets `CLOUDFLARE_API_TOKEN` (scoped to
 `Workers Scripts: Edit` for the intended account) and `CLOUDFLARE_ACCOUNT_ID`.
 `pnpm --dir worker run deploy` invokes Wrangler deployment for the central
-workflow; the wizard separately uses pinned Wrangler for explicitly confirmed
-one-time provisioning.
+workflow.
