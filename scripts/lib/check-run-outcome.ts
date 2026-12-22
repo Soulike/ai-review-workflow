@@ -25,7 +25,7 @@ export type CheckRunUpdate = {
   status: "completed";
   conclusion: "success" | "failure" | "skipped" | "cancelled";
   details_url: string;
-  output: { title: string; summary: string };
+  output: { title: string; summary: string; text?: string };
 };
 
 export type CheckRunReporterOptions = {
@@ -36,6 +36,7 @@ export type CheckRunReporterOptions = {
   outcome: CheckRunOutcome;
   context?: CheckRunContext;
   apiBaseUrl?: string;
+  jobTimings?: string;
 };
 
 const modelPattern = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/u;
@@ -363,6 +364,8 @@ function result(
     output: {
       title: `${CHECK_RUN_NAME}: ${title}`,
       summary: [
+        `[Open central Actions run](${detailsUrl})`,
+        "",
         `Mode: ${context.mode ?? "not available"}`,
         `Model: ${context.model ?? "not available"}`,
         body,
@@ -613,6 +616,9 @@ export async function reportCheckRun(
     options.context ?? {},
     options.detailsUrl,
   );
+  if (options.jobTimings !== undefined) {
+    update.output.text = options.jobTimings;
+  }
   const [owner, repo] = repository.split("/");
   if (owner === undefined || repo === undefined) {
     throw new Error("Repository must be a GitHub owner/repo slug.");

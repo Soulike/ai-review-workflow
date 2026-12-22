@@ -1,4 +1,5 @@
 import { parseCheckRunCli, reportCheckRun } from "./lib/check-run-outcome.ts";
+import { CheckRunProgress } from "./lib/check-run-progress.ts";
 
 const help = `Usage: node scripts/report-check-run.ts [options]
 
@@ -26,6 +27,8 @@ publication, dispatch, missing-search-secret, github-api-error, invalid-input.
 If state is omitted, a verdict implies ready and an error implies error.
 Details may also come from GITHUB_RUN_URL or GITHUB_SERVER_URL + GITHUB_REPOSITORY
 + GITHUB_RUN_ID. Invalid input or GitHub API write failure exits nonzero.
+AI_REVIEW_PROGRESS_ENABLED=true adds optional final job timings using GH_TOKEN,
+GITHUB_RUN_ATTEMPT, AI_REVIEW_PROGRESS_JOB, and AI_REVIEW_REPORT_JOB.
 `;
 
 try {
@@ -33,7 +36,22 @@ try {
   if (options === "help") {
     console.log(help);
   } else {
-    const update = await reportCheckRun(options);
+    let jobTimings: string | undefined;
+    if (process.env.AI_REVIEW_PROGRESS_ENABLED === "true") {
+      try {
+        jobTimings = await CheckRunProgress.fromEnvironment(
+          process.env,
+        ).finish();
+      } catch {
+        console.warn(
+          "::warning::Could not initialize optional review progress; verify its workflow job references and run configuration. Publishing the terminal outcome without timing details.",
+        );
+      }
+    }
+    const update = await reportCheckRun({
+      ...options,
+      ...(jobTimings === undefined ? {} : { jobTimings }),
+    });
     console.log(
       `Updated AI Review Check Run ${options.checkRunId}: ${update.conclusion}.`,
     );
