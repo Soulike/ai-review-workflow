@@ -29,8 +29,9 @@ For canonical terms, see [the domain language](../GLOSSARY.md).
    non-passing `cancelled` check; mark a PR ready to start review.
 3. In the consumer, open **Settings → Rules → Rulesets** (or branch protection)
    and require the exact Check Run name **`AI Review`** for the protected
-   branches. It is created on the PR head SHA by the App and links through
-   **Details** to the public central Actions run. Do not require the legacy
+   branches. It is created on the PR head SHA by the App. Its initial
+   **Details** link opens the central workflow's runs; live progress and the
+   terminal report link to the specific public central Actions run. Do not require the legacy
    `<Caller Job Name> / AI review gate` for this path, or internal central
    engine job names. GitHub may require an initial run before a check can be
    selected; open a fresh ready PR first if needed.
@@ -86,6 +87,24 @@ DeepSeek is selected whenever its central secret is non-empty; Tavily is
 selected only when DeepSeek is absent. This is configured-key selection, not
 automatic failover after a DeepSeek API failure. If neither secret is present,
 dispatch fails closed before inference.
+
+### Follow review progress
+
+Open **AI Review** in the PR's **Checks** tab to inspect its summary. The
+initial queued summary confirms that dispatch is being prepared. Once central
+preparation admits review, the summary refreshes about every 15 seconds with
+the model, reasoning effort, search backend, UTC observation time, and raw
+central jobs. Each row links to its job log and shows its status or conclusion,
+elapsed time, and active step. The central run link provides the full log
+without searching the central repository.
+
+The timestamp reflects the progress observer, not an inference heartbeat.
+If it stops changing or a step takes unexpectedly long, use the linked
+central run to inspect its current state and progress-job warnings. Optional
+progress failures do not decide whether `AI Review` passes. The terminal
+summary keeps the actual verdict and next action, with a final timing table
+when available. See [the progress and handoff contract](app-dispatch.md#check-run-progress-and-final-reporting)
+for timeouts, permission separation, and cancellation limits.
 
 ### App recovery and reruns
 
@@ -179,7 +198,8 @@ endpoint; the Worker fixes dispatch to `Soulike/ai-review-workflow`, ref
 tokens are separate: the Worker requests `checks: write`, `metadata: read`,
 and `pull_requests: read` (no Actions write or Contents write); central
 preparation/agent reads a single consumer, publication has single-consumer
-issues/pull-request writes, and the reporter requests only `checks: write`.
+issues/pull-request writes, and progress and terminal reporting each request
+only `checks: write`.
 The App never requests `contents: write`. These are token-level restrictions,
 not separate GitHub installation permissions; a holder of the App private key
 can mint other permitted tokens. See [Worker token boundaries](../worker/README.md#interface).

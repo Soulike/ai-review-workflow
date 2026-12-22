@@ -1,4 +1,4 @@
-# App dispatch preparation
+# App dispatch and Check Run reporting
 
 The central App workflow calls `node scripts/prepare-dispatch.ts` before
 dispatching inference. This command is read-only: it checks the live consumer
@@ -21,19 +21,10 @@ head freshness is verified. It mints a read-only, single-consumer token for
 preparation; only `state=ready` starts the selected compiled App engine. The engine receives
 the resolved model, effort, prompt, checklists, network additions, and forced
 full-review flag. Its separate safe-output job mints a single-consumer token
-for issues and pull-request writes. The central GitHub token is used only to
-locate artifacts in this Actions run; the reporter mints a separate
-consumer-scoped `checks: write` token and never uses the central token to
-write the consumer Check Run.
-
-The reporter always runs after preparation and both engine jobs. It downloads
-the latest matching verdict artifact in the current run only when the selected
-engine completed; it rejects absent or malformed verdicts and never promotes
-a failed engine's artifact to a verdict. The `AI Review` Check Run reports
-approved, needs-change, stale, disabled, or failure, linking to the public
-central Actions run. Worker cancellation remains responsible for marking
-superseded runs because GitHub Actions can skip `if: always()` jobs when the
-entire run is cancelled.
+for issues and pull-request writes. The central GitHub token reads this
+Actions run's artifacts and jobs. The progress synchronizer and terminal
+reporter each mint a separate, single-consumer `checks: write` token; neither
+uses the central token to write the consumer Check Run.
 
 The central Actions repository uses variable `AI_REVIEW_APP_CLIENT_ID` (the
 App's client ID), variable `AI_REVIEW_APP_SLUG` (the slug before `[bot]`), and
@@ -46,6 +37,68 @@ the fixed central dispatch token is narrowed to `actions: write` on only
 `Soulike/ai-review-workflow`. Consumer tokens never request Actions write or
 Contents write; the App never holds `contents: write`. See
 [operator provisioning and exact binding names](consumer-setup.md#operator-provisioning).
+
+## Check Run progress and final reporting
+
+The Worker creates a non-draft `AI Review` Check Run with a queued summary and
+a link to the central workflow's runs before dispatching. After preparation
+returns `state=ready`, an optional job runs alongside the selected engine.
+[`scripts/sync-review-progress.ts`](../scripts/sync-review-progress.ts) uses
+[`CheckRunProgress`](../scripts/lib/check-run-progress.ts) to refresh the check
+every 15 seconds while requests are succeeding. Its central GitHub token has
+`actions: read` for Jobs API observations; its separate consumer token requests
+only `checks: write` and is revoked by the token action when the job ends.
+Preparation remains read-only, and the agent receives no Checks write token.
+
+The live summary contains the resolved model, reasoning effort, search backend,
+UTC refresh time, and exact central run link. It forwards jobs in API order,
+using their original names, log links, status or available conclusion, elapsed
+time, and active step. Skipped jobs, the synchronizer itself, and the terminal
+reporter are excluded. There is no engine-stage translation table to maintain;
+new upstream jobs appear automatically. Oversized tables stop at a complete row
+and visibly link to the full central run.
+
+The synchronizer reads the existing consumer check before each update and
+stops if it is completed. Its PATCH contains only `details_url` and `output`,
+never gate status or conclusion. One polling attempt shares a 10-second HTTP
+budget across pagination, the check lookup, and the update. Transient failures
+warn and retry on the next poll; HTTP 401/403/404 or three consecutive failures
+stop optional refreshes. The workflow bounds this tolerated-failure job to
+50 minutes. A fresh timestamp confirms an API observation, not that inference
+itself is making progress; follow the log links to investigate a stalled step.
+
+The outer terminal reporter remains `if: always()` and depends on preparation
+and both engine jobs, **not** the synchronizer. Reusable-workflow jobs appear
+lazily: every currently visible job can be finished while later jobs have not
+appeared yet. The synchronizer therefore yields as soon as the outer reporter
+appears in the current attempt's Jobs API response, in any status. Depending on
+the synchronizer would deadlock that handoff. Both scripts resolve their own
+and peer display names from job keys in the owning
+[`app-review.yml`](../.github/workflows/app-review.yml), using the key when
+`name` is omitted. Missing keys fail explicitly; the workflow contract tests
+detect peer-reference drift.
+
+Before its terminal PATCH, the reporter waits at most 35 seconds for an active
+synchronizer to complete; an absent or completed synchronizer needs no wait.
+The same renderer supplies a best-effort final timing table in `output.text`.
+A lookup failure warns and omits that table; a handoff timeout warns and
+continues with the available snapshot. Neither can replace the real verdict
+or suppress a terminal PATCH failure. Job observations use the current run
+attempt so an earlier rerun's reporter cannot end current progress.
+
+The reporter downloads the latest matching verdict artifact in the current
+run only when the selected engine completed; it rejects absent or malformed
+verdicts and never promotes a failed engine's artifact to a verdict.
+`AI Review` reports approved, needs-change, stale, disabled, or failure. Every
+terminal summary starts with a central Actions run link and retains the
+outcome's recovery guidance. Non-ready preparation skips live progress and
+the handoff wait.
+
+This is best-effort coordination, not an atomic conditional Check Run update.
+A cancellation between the synchronizer's GET and PATCH can still race with
+its prose update, although progress never supplies gate fields. Worker
+cancellation remains responsible for superseded checks because GitHub Actions
+can skip `if: always()` jobs when the entire run is cancelled.
 
 ## Invocation
 

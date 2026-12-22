@@ -16,38 +16,43 @@ const entrypoint = fileURLToPath(
 const detailsUrl =
   "https://github.com/Soulike/ai-review-workflow/actions/runs/123";
 
+type RecordedRequest = {
+  method: string;
+  url: string;
+  headers: http.IncomingHttpHeaders;
+  body: unknown;
+};
+
 async function fakeGitHub(
   t: test.TestContext,
-  status = 200,
+  reply:
+    | number
+    | ((request: RecordedRequest) => { status: number; body: unknown }) = 200,
 ): Promise<{
   url: string;
-  requests: Array<{
-    method: string;
-    url: string;
-    headers: http.IncomingHttpHeaders;
-    body: unknown;
-  }>;
+  requests: RecordedRequest[];
 }> {
-  const requests: Array<{
-    method: string;
-    url: string;
-    headers: http.IncomingHttpHeaders;
-    body: unknown;
-  }> = [];
+  const requests: RecordedRequest[] = [];
   const server = http.createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
-      requests.push({
+      const recorded = {
         method: request.method ?? "",
         url: request.url ?? "",
         headers: request.headers,
         body: JSON.parse(Buffer.concat(chunks).toString("utf8") || "null"),
-      });
-      response.writeHead(status, { "content-type": "application/json" });
-      response.end(
-        JSON.stringify(status === 200 ? { id: 456 } : { message: "Not Found" }),
-      );
+      };
+      requests.push(recorded);
+      const result =
+        typeof reply === "number"
+          ? {
+              status: reply,
+              body: reply === 200 ? { id: 456 } : { message: "Not Found" },
+            }
+          : reply(recorded);
+      response.writeHead(result.status, { "content-type": "application/json" });
+      response.end(JSON.stringify(result.body));
     });
   });
   await new Promise<void>((resolve, reject) => {
@@ -65,12 +70,19 @@ async function fakeGitHub(
   return { url: `http://127.0.0.1:${address.port}`, requests };
 }
 
-function run(api: string, args: string[], token = "installation-token") {
+function run(
+  api: string,
+  args: string[],
+  token = "installation-token",
+  env: NodeJS.ProcessEnv = {},
+) {
   return execute(process.execPath, [entrypoint, ...args], {
     env: {
       ...process.env,
       GITHUB_API_URL: api,
       AI_REVIEW_TOKEN: token,
+      AI_REVIEW_PROGRESS_ENABLED: "false",
+      ...env,
     },
   });
 }
@@ -87,6 +99,16 @@ const baseArgs = [
   "--model",
   "gpt-6.1-sol",
 ];
+
+const progressEnv = {
+  GH_TOKEN: "central-token",
+  GITHUB_REPOSITORY: "Soulike/ai-review-workflow",
+  GITHUB_RUN_ID: "123",
+  GITHUB_RUN_ATTEMPT: "2",
+  AI_REVIEW_PROGRESS_ENABLED: "true",
+  AI_REVIEW_PROGRESS_JOB: "sync_progress",
+  AI_REVIEW_REPORT_JOB: "report_check_run",
+};
 
 test("reports an approved review to the pinned Check Run with public Actions details and gate guidance", async (t) => {
   const api = await fakeGitHub(t);
@@ -115,9 +137,143 @@ test("reports an approved review to the pinned Check Run with public Actions det
     output: {
       title: "AI Review: approved",
       summary:
-        "Mode: incremental\nModel: gpt-6.1-sol\nVerdict: approved\nNext action: Merge once human approval and candidate CI pass.",
+        "[Open central Actions run](https://github.com/Soulike/ai-review-workflow/actions/runs/123)\n\nMode: incremental\nModel: gpt-6.1-sol\nVerdict: approved\nNext action: Merge once human approval and candidate CI pass.",
     },
   });
+});
+
+test("attaches final raw job timings before the terminal update without deriving the verdict from optional jobs", async (t) => {
+  const api = await fakeGitHub(t, (request) => {
+    if (request.method === "GET") {
+      return {
+        status: 200,
+        body: {
+          total_count: 1,
+          jobs: [
+            {
+              name: "Engine / optional diagnostics",
+              html_url: `${detailsUrl}/job/789`,
+              status: "completed",
+              conclusion: "failure",
+              started_at: "2026-01-02T03:04:00Z",
+              completed_at: "2026-01-02T03:05:30Z",
+              steps: [],
+            },
+          ],
+        },
+      };
+    }
+    return { status: 200, body: { id: 456 } };
+  });
+
+  await run(
+    api.url,
+    [...baseArgs, "--state", "ready", "--verdict", "approved"],
+    "installation-token",
+    progressEnv,
+  );
+
+  assert.deepEqual(
+    api.requests.map(({ method, url }) => [method, url]),
+    [
+      [
+        "GET",
+        "/repos/Soulike/ai-review-workflow/actions/runs/123/attempts/2/jobs?per_page=100",
+      ],
+      ["PATCH", "/repos/octo/repo/check-runs/456"],
+    ],
+  );
+  const [lookup, update] = api.requests;
+  assert.ok(lookup && update);
+  assert.match(lookup.headers.authorization ?? "", /central-token/u);
+  assert.match(update.headers.authorization ?? "", /installation-token/u);
+  assert.ok(
+    update.body !== null &&
+      typeof update.body === "object" &&
+      "conclusion" in update.body &&
+      "output" in update.body,
+  );
+  assert.equal(update.body.conclusion, "success");
+  assert.ok(
+    update.body.output !== null &&
+      typeof update.body.output === "object" &&
+      "text" in update.body.output,
+  );
+  assert.equal(
+    update.body.output.text,
+    `| Job | Status / conclusion | Elapsed | Active step |\n| --- | --- | --- | --- |\n| [Engine / optional diagnostics](${detailsUrl}/job/789) | failure | 1m 30s |  |`,
+  );
+});
+
+test("warns about an unavailable jobs API without replacing the real blocking verdict or leaking API diagnostics", async (t) => {
+  const api = await fakeGitHub(t, (request) =>
+    request.method === "GET"
+      ? {
+          status: 403,
+          body: { message: "private-server-detail central-token" },
+        }
+      : { status: 200, body: { id: 456 } },
+  );
+
+  const result = await run(
+    api.url,
+    [...baseArgs, "--state", "ready", "--verdict", "needs-change"],
+    "installation-token",
+    progressEnv,
+  );
+
+  assert.match(result.stderr, /::warning::.*HTTP 403.*omitting optional/u);
+  assert.doesNotMatch(
+    result.stderr,
+    /private-server-detail|central-token|installation-token/u,
+  );
+  assert.equal(api.requests.length, 2);
+  const update = api.requests.at(-1);
+  assert.ok(update && update.method === "PATCH");
+  assert.ok(
+    update.body !== null &&
+      typeof update.body === "object" &&
+      "conclusion" in update.body &&
+      "output" in update.body,
+  );
+  assert.equal(update.body.conclusion, "failure");
+  assert.ok(
+    update.body.output !== null &&
+      typeof update.body.output === "object" &&
+      "title" in update.body.output,
+  );
+  assert.equal(update.body.output.title, "AI Review: changes required");
+  assert.ok(!("text" in update.body.output));
+});
+
+test("still reports the terminal outcome when optional progress configuration is incomplete", async (t) => {
+  const api = await fakeGitHub(t);
+
+  const result = await run(
+    api.url,
+    [...baseArgs, "--state", "ready", "--verdict", "approved"],
+    "installation-token",
+    { ...progressEnv, GITHUB_RUN_ATTEMPT: "" },
+  );
+
+  assert.match(
+    result.stderr,
+    /::warning::Could not initialize optional review progress/u,
+  );
+  assert.equal(api.requests.length, 1);
+  const update = api.requests[0];
+  assert.ok(update && update.method === "PATCH");
+  assert.ok(
+    update.body !== null &&
+      typeof update.body === "object" &&
+      "conclusion" in update.body &&
+      "output" in update.body,
+  );
+  assert.equal(update.body.conclusion, "success");
+  assert.ok(
+    update.body.output !== null && typeof update.body.output === "object",
+  );
+  assert.ok(!("text" in update.body.output));
 });
 
 test("surfaces the exact validation failure, including an unknown field named token, without exposing credential values", async (t) => {
@@ -142,7 +298,7 @@ test("surfaces the exact validation failure, including an unknown field named to
     output: {
       title: "AI Review: invalid repository review configuration",
       summary:
-        'Mode: incremental\nModel: gpt-6.1-sol\nFailure: repository review configuration validation failed. Invalid field: token; Unknown key "token".\nNext action: Fix the repository review configuration on the default branch (base), then click Re-run or push a commit.',
+        '[Open central Actions run](https://github.com/Soulike/ai-review-workflow/actions/runs/123)\n\nMode: incremental\nModel: gpt-6.1-sol\nFailure: repository review configuration validation failed. Invalid field: token; Unknown key "token".\nNext action: Fix the repository review configuration on the default branch (base), then click Re-run or push a commit.',
     },
   });
 });
@@ -409,6 +565,11 @@ test("maps blocking findings, explicit skips, and each stage failure without lea
     );
     assert.equal(request.body.output.title, `AI Review: ${scenario.title}`);
     assert.ok(typeof request.body.output.summary === "string");
+    assert.ok(
+      request.body.output.summary.startsWith(
+        `[Open central Actions run](${detailsUrl})\n\n`,
+      ),
+    );
     assert.ok(request.body.output.summary.includes(scenario.hint));
     assert.ok(request.body.output.summary.includes(scenario.uncertainty));
     assert.doesNotMatch(

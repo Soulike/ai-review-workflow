@@ -436,6 +436,92 @@ test("App engines preserve native v1.2.2 scoping, backend parity and output tran
   }
 });
 
+test("isolates optional progress permissions and keeps its handoff references synchronized with the outer workflow", async () => {
+  const outer = await readWorkflow("app-review.yml");
+  const jobs = outer.get("jobs");
+  assert.ok(isMap(jobs));
+  const syncId = "sync_progress";
+  const reportId = "report_check_run";
+  const sync = jobs.get(syncId);
+  const report = jobs.get(reportId);
+  assert.ok(isMap(sync) && isMap(report));
+  assert.equal(
+    sync.get("if"),
+    "needs.prepare_dispatch.outputs.state == 'ready'",
+  );
+  assert.equal(sync.get("continue-on-error"), true);
+  assert.equal(sync.get("timeout-minutes"), 50);
+  const needs = sync.get("needs");
+  const permissions = sync.get("permissions");
+  assert.ok(isSeq(needs) && isMap(permissions));
+  assert.deepEqual(needs.toJSON(), ["prepare_dispatch"]);
+  assert.deepEqual(permissions.toJSON(), {
+    actions: "read",
+    contents: "read",
+  });
+  const mint = step(sync.get("steps"), "Mint consumer progress token");
+  assert.ok(isMap(mint));
+  const tokenInputs = mint.get("with");
+  assert.ok(isMap(tokenInputs));
+  assert.deepEqual(
+    tokenInputs.items
+      .map((pair) => String(pair.key))
+      .filter((key) => key.startsWith("permission-")),
+    ["permission-checks"],
+  );
+  assert.equal(tokenInputs.get("permission-checks"), "write");
+  assert.equal(
+    tokenInputs.get("owner"),
+    "${{ needs.prepare_dispatch.outputs.repo_owner }}",
+  );
+  assert.equal(
+    tokenInputs.get("repositories"),
+    "${{ needs.prepare_dispatch.outputs.repo_name }}",
+  );
+  assert.notEqual(tokenInputs.get("skip-token-revoke"), true);
+  const syncCommand = step(
+    sync.get("steps"),
+    "Sync consumer AI Review progress",
+  );
+  const reportCommand = step(
+    report.get("steps"),
+    "Report consumer AI Review Check Run",
+  );
+  assert.ok(isMap(syncCommand) && isMap(reportCommand));
+  assert.equal(syncCommand.get("run"), "node scripts/sync-review-progress.ts");
+  for (const [command, syncKey, reportKey] of [
+    [syncCommand, "${{ github.job }}", reportId],
+    [reportCommand, syncId, "${{ github.job }}"],
+  ] as const) {
+    assert.equal(command.getIn(["env", "GH_TOKEN"]), "${{ github.token }}");
+    assert.equal(
+      command.getIn(["env", "AI_REVIEW_TOKEN"]),
+      "${{ steps.app-token.outputs.token }}",
+    );
+    assert.equal(command.getIn(["env", "AI_REVIEW_PROGRESS_JOB"]), syncKey);
+    assert.equal(command.getIn(["env", "AI_REVIEW_REPORT_JOB"]), reportKey);
+    const peer = jobs.get(
+      syncKey === "${{ github.job }}" ? reportKey : syncKey,
+    );
+    assert.ok(
+      isMap(peer),
+      "The configured peer job key must exist in the owning YAML.",
+    );
+  }
+  assert.equal(
+    reportCommand.getIn(["env", "AI_REVIEW_PROGRESS_ENABLED"]),
+    "${{ needs.prepare_dispatch.outputs.state == 'ready' }}",
+  );
+  assert.equal(
+    syncCommand.getIn(["env", "AI_REVIEW_REASONING_EFFORT"]),
+    "${{ needs.prepare_dispatch.outputs.reasoning_effort }}",
+  );
+  assert.equal(
+    syncCommand.getIn(["env", "AI_REVIEW_SEARCH_BACKEND"]),
+    "${{ needs.prepare_dispatch.outputs.search_backend }}",
+  );
+});
+
 test("App reporter retrieves only the selected run artifact and uses a checks-scoped App token", async () => {
   const outer = await readWorkflow("app-review.yml");
   const report = outer.getIn(["jobs", "report_check_run"]);

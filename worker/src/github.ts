@@ -19,6 +19,7 @@ const CENTRAL_OWNER = "Soulike";
 const CENTRAL_REPOSITORY = "ai-review-workflow";
 const CENTRAL_WORKFLOW = "app-review.yml";
 const CENTRAL_REF = "main";
+const CENTRAL_WORKFLOW_URL = `https://github.com/${CENTRAL_OWNER}/${CENTRAL_REPOSITORY}/actions/workflows/${CENTRAL_WORKFLOW}`;
 
 export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -379,7 +380,14 @@ export class GitHub {
                 "AI review is skipped for draft pull requests. Mark the pull request ready for review to run it.",
             },
           }
-        : { status: "in_progress" as const }),
+        : {
+            status: "in_progress" as const,
+            details_url: CENTRAL_WORKFLOW_URL,
+            output: {
+              title: "AI Review: queued",
+              summary: `Preparing to dispatch the central AI review.\n\n[Open central workflow runs](${CENTRAL_WORKFLOW_URL})`,
+            },
+          }),
     });
     const id = number(data.id);
     if (id !== undefined) return id;

@@ -379,6 +379,15 @@ test("dispatches an authorized public PR with an App JWT and separately scoped t
   assert.equal(check.head_sha, head);
   assert.equal(check.status, "in_progress");
   assert.equal(check.external_id, "ai-review:acme/consumer#42");
+  assert.equal(
+    check.details_url,
+    "https://github.com/Soulike/ai-review-workflow/actions/workflows/app-review.yml",
+  );
+  assert.deepEqual(check.output, {
+    title: "AI Review: queued",
+    summary:
+      "Preparing to dispatch the central AI review.\n\n[Open central workflow runs](https://github.com/Soulike/ai-review-workflow/actions/workflows/app-review.yml)",
+  });
   const dispatch = calls.find((call) => call.path.endsWith("/dispatches"));
   assert(dispatch);
   assert.match(

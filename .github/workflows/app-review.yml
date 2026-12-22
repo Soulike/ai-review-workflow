@@ -169,9 +169,55 @@ jobs:
       AI_REVIEW_APP_PRIVATE_KEY: ${{ secrets.AI_REVIEW_APP_PRIVATE_KEY }}
       TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
 
+  sync_progress:
+    name: Sync consumer AI Review progress
+    needs: [prepare_dispatch]
+    if: needs.prepare_dispatch.outputs.state == 'ready'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    continue-on-error: true
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: package.json
+      - name: Install progress dependencies
+        run: pnpm install --prod --frozen-lockfile --ignore-scripts
+      - name: Mint consumer progress token
+        id: app-token
+        uses: actions/create-github-app-token@v3.5.0
+        with:
+          client-id: ${{ vars.AI_REVIEW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AI_REVIEW_APP_PRIVATE_KEY }}
+          owner: ${{ needs.prepare_dispatch.outputs.repo_owner }}
+          repositories: ${{ needs.prepare_dispatch.outputs.repo_name }}
+          permission-checks: write
+      - name: Sync consumer AI Review progress
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AI_REVIEW_TOKEN: ${{ steps.app-token.outputs.token }}
+          AI_REVIEW_REPOSITORY: ${{ inputs.repo }}
+          AI_REVIEW_CHECK_RUN_ID: ${{ inputs.check_run_id }}
+          AI_REVIEW_MODEL: ${{ needs.prepare_dispatch.outputs.model }}
+          AI_REVIEW_REASONING_EFFORT: ${{ needs.prepare_dispatch.outputs.reasoning_effort }}
+          AI_REVIEW_SEARCH_BACKEND: ${{ needs.prepare_dispatch.outputs.search_backend }}
+          AI_REVIEW_PROGRESS_JOB: ${{ github.job }}
+          AI_REVIEW_REPORT_JOB: report_check_run
+        run: node scripts/sync-review-progress.ts
+
   report_check_run:
     name: Report consumer AI Review Check Run
     if: always()
+    # Do not depend on sync_progress: it yields when this reporter appears.
+    # Visible reusable-workflow jobs can all finish before the next jobs appear.
     needs: [prepare_dispatch, engine_deepseek_web, engine_tavily]
     runs-on: ubuntu-latest
     permissions:
@@ -255,6 +301,10 @@ jobs:
       - name: Report consumer AI Review Check Run
         if: always()
         env:
+          GH_TOKEN: ${{ github.token }}
+          AI_REVIEW_PROGRESS_ENABLED: ${{ needs.prepare_dispatch.outputs.state == 'ready' }}
+          AI_REVIEW_PROGRESS_JOB: sync_progress
+          AI_REVIEW_REPORT_JOB: ${{ github.job }}
           AI_REVIEW_TOKEN: ${{ steps.app-token.outputs.token }}
           AI_REVIEW_REPOSITORY: ${{ inputs.repo }}
           AI_REVIEW_CHECK_RUN_ID: ${{ inputs.check_run_id }}
