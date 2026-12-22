@@ -37,11 +37,13 @@ designing, or implementing a change.
   `Actions: write` is required, but only the central token requests it.
   Consumer tokens never request Actions write or Contents write; the App never
   holds `contents: write`.
-- The [provisioning wizard](scripts/setup-app.ts) is human-only: validate with
-  `pnpm typecheck` and its focused Node tests, not interactive provisioning.
-  It reuses `cf` account discovery when available and pinned Worker Wrangler
-  for deployments, variables, and secrets. `pnpm worker:check` covers the
-  isolated Worker; `pnpm check` covers the full repository.
+- Use the `setup-private-app` Skill for Private App and Worker provisioning,
+  repair, and credential rotation. When changing App permissions, event
+  subscriptions, trusted bot identities, central Actions credentials or
+  variables, Worker bindings or deployment contracts, or the Skill's
+  corresponding requirements, reconcile the other affected contracts and
+  Skill guidance in the same change. `pnpm worker:check` covers the isolated
+  Worker; `pnpm check` covers the full repository.
 
 ## Review checklists and subagent guardrails
 
