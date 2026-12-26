@@ -355,12 +355,45 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
   await mkdir(home, { recursive: true });
   await mkdir(commentMemoryDir, { recursive: true });
   await mkdir(path.join(source, "custom-checklists"), { recursive: true });
-  const stateBody = "# AI Review State\nPrior completed review\n";
   const statePath = path.join(commentMemoryDir, "ai-review-state.md");
-  await writeFile(statePath, stateBody);
+  const verifierOutput = path.join(root, "verify-comment-memory.outputs");
   const bot = "review-app[bot]";
   let origin = { login: bot, type: "Bot" };
+  let commentRequests = 0;
+  const git = async (cwd: string, ...args: string[]) =>
+    (await execute("git", ["-C", cwd, ...args])).stdout.trim();
+  await git(source, "init", "-q");
+  await git(source, "config", "user.email", "cli@example.invalid");
+  await git(source, "config", "user.name", "CLI Test");
+  await writeFile(path.join(source, "review.md"), "App base criteria.\n");
+  await writeFile(
+    path.join(source, "custom-checklists", "domain.md"),
+    "---\ndescription: App consumer checklist.\n---\nCheck domain.\n",
+  );
+  await git(source, "add", ".");
+  await git(source, "commit", "-qm", "base");
+  const base = await git(source, "rev-parse", "HEAD");
+  await writeFile(path.join(source, "change.txt"), "app change\n");
+  await git(source, "add", ".");
+  await git(source, "commit", "-qm", "head");
+  const head = await git(source, "rev-parse", "HEAD");
+  await git(source, "update-ref", "refs/pull/11/head", head);
+  await execute("git", ["clone", "--quiet", source, consumer]);
+  await git(consumer, "checkout", "--quiet", base);
+
+  const stateBody = [
+    "# AI Review State",
+    "",
+    "## Baseline",
+    `- \`base_sha\`: \`${base}\``,
+    `- \`merge_base_sha\`: \`${base}\``,
+    `- \`reviewed_head_sha\`: \`${head}\``,
+    "- `prior_review_id`: `none`",
+    "",
+  ].join("\n");
+  await writeFile(statePath, stateBody);
   const apiBaseUrl = await startGitHubApiServer(t, (req, res) => {
+    commentRequests += 1;
     if (!req.url?.startsWith("/repos/octo/cli/issues/11/comments")) {
       res.writeHead(404, { "content-type": "application/json; charset=utf-8" });
       res.end(JSON.stringify({ message: `Unexpected path ${req.url ?? ""}` }));
@@ -382,26 +415,6 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
       ]),
     );
   });
-  const git = async (cwd: string, ...args: string[]) =>
-    (await execute("git", ["-C", cwd, ...args])).stdout.trim();
-  await git(source, "init", "-q");
-  await git(source, "config", "user.email", "cli@example.invalid");
-  await git(source, "config", "user.name", "CLI Test");
-  await writeFile(path.join(source, "review.md"), "App base criteria.\n");
-  await writeFile(
-    path.join(source, "custom-checklists", "domain.md"),
-    "---\ndescription: App consumer checklist.\n---\nCheck domain.\n",
-  );
-  await git(source, "add", ".");
-  await git(source, "commit", "-qm", "base");
-  const base = await git(source, "rev-parse", "HEAD");
-  await writeFile(path.join(source, "change.txt"), "app change\n");
-  await git(source, "add", ".");
-  await git(source, "commit", "-qm", "head");
-  const head = await git(source, "rev-parse", "HEAD");
-  await git(source, "update-ref", "refs/pull/11/head", head);
-  await execute("git", ["clone", "--quiet", source, consumer]);
-  await git(consumer, "checkout", "--quiet", base);
 
   const args = [
     entrypoint,
@@ -440,10 +453,13 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
       env: {
         ...env,
         AI_REVIEW_TRUSTED_BOT_LOGIN: bot,
+        GITHUB_OUTPUT: verifierOutput,
       },
     },
   );
   assert.match(verified.stdout, /Verified 1 comment-memory origin/u);
+  const verifiedBaselineOutput = await readFile(verifierOutput, "utf8");
+  assert.equal(verifiedBaselineOutput, `prior-baseline=${base}:${head}\n`);
   assert.deepEqual(await readdir(commentMemoryDir), ["ai-review-state.md"]);
   assert.equal(await readFile(statePath, "utf8"), stateBody);
   const { stdout } = await execute(
@@ -457,17 +473,30 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
     /^App base criteria\.\n\n## Forced full review/u,
   );
   assert.match(await readFile(prompt, "utf8"), /force-full: true/u);
-  assert.match(await readFile(diff, "utf8"), /change\.txt/u);
+  const forcedDiff = await readFile(diff, "utf8");
+  assert.match(forcedDiff, /change\.txt/u);
+  assert.match(
+    forcedDiff,
+    /^Incremental Status: fallback-full \(explicit full review\)$/mu,
+  );
   assert.equal(await readFile(statePath, "utf8"), stateBody);
 
-  await execute(process.execPath, args, {
+  const requestsBeforePreparation = commentRequests;
+  await execute(process.execPath, [...args, "--skip-comment-memory"], {
     env: {
       ...env,
       AI_REVIEW_TRUSTED_BOT_LOGIN: bot,
       AI_REVIEW_FORCE_FULL: "false",
+      AI_REVIEW_VERIFIED_PRIOR_BASELINE: verifiedBaselineOutput
+        .trimEnd()
+        .slice("prior-baseline=".length),
     },
   });
+  assert.equal(commentRequests, requestsBeforePreparation);
   assert.equal(await readFile(prompt, "utf8"), "App base criteria.\n");
+  const incrementalDiff = await readFile(diff, "utf8");
+  assert.match(incrementalDiff, /^Incremental Status: eligible$/mu);
+  assert.match(incrementalDiff, /^Incremental Delta Empty: true$/mu);
   await execute(process.execPath, args, {
     env: {
       ...env,

@@ -4,6 +4,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { DEFAULT_HOOK_SCRIPT_PATH } from "./lib/agent-guardrails.ts";
 import { DEFAULT_CONSUMER_CHECKLISTS_DIR } from "./lib/checklists.ts";
+import { decodeVerifiedPriorBaseline } from "./lib/comment-memory.ts";
 import { prepareReview } from "./lib/prepare-review.ts";
 import { readReviewTarget } from "./lib/review-target.ts";
 
@@ -47,6 +48,10 @@ try {
     values["trusted-bot-login"] ?? process.env.AI_REVIEW_TRUSTED_BOT_LOGIN;
   const forceFull =
     values["force-full"] ?? readForceFull(process.env.AI_REVIEW_FORCE_FULL);
+  const skipCommentMemory = values["skip-comment-memory"] === true;
+  const verifiedBaseline = skipCommentMemory
+    ? process.env.AI_REVIEW_VERIFIED_PRIOR_BASELINE
+    : undefined;
   const apiBaseUrl = process.env.GITHUB_API_URL;
   const reviewPromptOutput =
     values["review-prompt-output"] ?? "/tmp/gh-aw/repository-review-prompt.md";
@@ -70,9 +75,13 @@ try {
     },
     {
       forceFull,
-      ...(values["skip-comment-memory"] === true
-        ? { skipCommentMemory: true }
-        : {}),
+      skipCommentMemory,
+      ...(verifiedBaseline === undefined
+        ? {}
+        : {
+            verifiedPriorBaseline:
+              decodeVerifiedPriorBaseline(verifiedBaseline),
+          }),
       consumerChecklists: {
         checklistsPath: process.env.AI_REVIEW_CHECKLISTS_PATH,
         stagingChecklistsDir:

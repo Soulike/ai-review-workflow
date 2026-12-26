@@ -1,5 +1,11 @@
 # Use stateful incremental reviews with comment memory
 
+> **Incremental eligibility updated by
+> [ADR 0015](0015-precompute-incremental-review-baselines-in-ci.md):**
+> CI now precomputes a conflict-free baseline rather than resetting on a
+> changed base SHA or requiring direct head ancestry. Comment-memory storage
+> and both bot-origin and published-review provenance checks remain active.
+
 > **Partially updated by
 > [ADR 0014](0014-deliver-reviews-via-private-github-app-with-centralized-gh-aw-execution.md):**
 > App-dispatched runs reuse cross-repo `comment-memory` (`ai-review-state`)

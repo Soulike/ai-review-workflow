@@ -276,6 +276,10 @@ test("App engines preserve native v1.2.2 scoping, backend parity and output tran
       verifyMemory.getIn(["env", "AI_REVIEW_REPOSITORY"]),
       "${{ inputs.repo }}",
     );
+    assert.equal(
+      verifyMemory.getIn(["env", "GITHUB_TOKEN"]),
+      "${{ steps.github-mcp-app-token.outputs.token }}",
+    );
     assert.ok(!verifyMemory.hasIn(["env", "GITHUB_REPOSITORY"]));
     assert.ok(!verifyMemory.hasIn(["env", "GITHUB_API_URL"]));
     const prepare = step(agentSteps, "Prepare trusted review evidence");
@@ -283,6 +287,10 @@ test("App engines preserve native v1.2.2 scoping, backend parity and output tran
     assert.equal(
       prepare.get("run"),
       'node workflow/scripts/prepare-review.ts --repository-root consumer --workspace-root "$GITHUB_WORKSPACE" --skip-comment-memory',
+    );
+    assert.equal(
+      prepare.getIn(["env", "GITHUB_TOKEN"]),
+      "${{ steps.github-mcp-app-token.outputs.token }}",
     );
     assert.equal(
       prepare.getIn(["env", "AI_REVIEW_REPOSITORY"]),
@@ -310,6 +318,10 @@ test("App engines preserve native v1.2.2 scoping, backend parity and output tran
       prepare.getIn(["env", "AI_REVIEW_FORCE_FULL"]),
       "${{ inputs.force-full }}",
     );
+    assert.equal(
+      prepare.getIn(["env", "AI_REVIEW_VERIFIED_PRIOR_BASELINE"]),
+      `\${{ steps.${String(verifyMemory.get("id"))}.outputs.prior-baseline }}`,
+    );
     const mint = step(agentSteps, "Generate GitHub App token");
     assert.ok(isMap(mint));
     assert.equal(mint.getIn(["with", "permission-contents"]), "read");
@@ -335,6 +347,23 @@ test("App engines preserve native v1.2.2 scoping, backend parity and output tran
     assert.equal(
       hydrate.getIn(["with", "github-token"]),
       "${{ steps.github-mcp-app-token.outputs.token }}",
+    );
+    const cleanCredentials = step(
+      agentSteps,
+      "Remove and verify Git credentials",
+    );
+    assert.ok(isMap(cleanCredentials));
+    assert.ok(
+      agentSteps.items.indexOf(hydrate) <
+        agentSteps.items.indexOf(verifyMemory),
+    );
+    assert.ok(
+      agentSteps.items.indexOf(verifyMemory) <
+        agentSteps.items.indexOf(prepare),
+    );
+    assert.ok(
+      agentSteps.items.indexOf(prepare) <
+        agentSteps.items.indexOf(cleanCredentials),
     );
     const safeSteps = compiled.getIn(["jobs", "safe_outputs", "steps"]);
     assert.ok(isSeq(safeSteps));

@@ -12,6 +12,15 @@ const PROVENANCE_MARKER = "<!-- gh-aw-agentic-workflow:";
 const FENCED_MEMORY_MARKER = "gh-aw-comment-memory:";
 const LEGACY_MEMORY_MARKER = "<gh-aw-comment-memory";
 const REQUEST_TIMEOUT_MS = 30_000;
+const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/u;
+
+export type VerifiedPriorBaseline =
+  | "missing"
+  | "invalid"
+  | {
+      readonly mergeBaseSha: string;
+      readonly reviewedHeadSha: string;
+    };
 
 export type CommentMemoryVerificationOptions = {
   readonly repository: string;
@@ -25,7 +34,63 @@ export type CommentMemoryVerificationOptions = {
 export type CommentMemoryVerificationResult = {
   readonly scannedComments: number;
   readonly removedUnrelatedFiles: readonly string[];
+  readonly priorBaseline: VerifiedPriorBaseline;
 };
+
+function validateBaselineShas(
+  mergeBaseSha: string | undefined,
+  reviewedHeadSha: string | undefined,
+): VerifiedPriorBaseline {
+  return mergeBaseSha !== undefined &&
+    FULL_SHA_PATTERN.test(mergeBaseSha) &&
+    reviewedHeadSha !== undefined &&
+    FULL_SHA_PATTERN.test(reviewedHeadSha)
+    ? { mergeBaseSha, reviewedHeadSha }
+    : "invalid";
+}
+
+export function encodeVerifiedPriorBaseline(
+  baseline: VerifiedPriorBaseline,
+): string {
+  return typeof baseline === "string"
+    ? baseline
+    : `${baseline.mergeBaseSha}:${baseline.reviewedHeadSha}`;
+}
+
+export function decodeVerifiedPriorBaseline(
+  output: string,
+): VerifiedPriorBaseline {
+  if (output === "missing" || output === "invalid") {
+    return output;
+  }
+  const [mergeBaseSha, reviewedHeadSha, extra] = output.split(":");
+  return extra === undefined
+    ? validateBaselineShas(mergeBaseSha, reviewedHeadSha)
+    : "invalid";
+}
+
+function readPriorBaseline(stateContent: string): VerifiedPriorBaseline {
+  const [baseline, duplicate] = stateContent
+    .split(/(?=^#{1,6}[ \t])/mu)
+    .filter((section) => /^## Baseline[ \t]*\n/u.test(section));
+  if (baseline === undefined || duplicate !== undefined) {
+    return "invalid";
+  }
+  const fields = new Map<string, string>();
+  for (const match of baseline.matchAll(
+    /^-[ \t]+(`?)(merge_base_sha|reviewed_head_sha)\1:[ \t]*([^\n]*)$/gmu,
+  )) {
+    const [, , field, value] = match;
+    if (field === undefined || value === undefined || fields.has(field)) {
+      return "invalid";
+    }
+    fields.set(field, value.trim().replace(/^`([^`]*)`$/u, "$1"));
+  }
+  return validateBaselineShas(
+    fields.get("merge_base_sha"),
+    fields.get("reviewed_head_sha"),
+  );
+}
 
 function isEnoent(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
@@ -152,13 +217,13 @@ async function verifyMaterializedStateFile(
   prNumber: number,
   trustedBotLogin: string,
   trustedBotBodies: readonly string[],
-): Promise<boolean> {
+): Promise<VerifiedPriorBaseline | null> {
   let dirStats;
   try {
     dirStats = await lstat(commentMemoryDir);
   } catch (error) {
     if (isEnoent(error)) {
-      return false;
+      return null;
     }
     throw error;
   }
@@ -174,7 +239,7 @@ async function verifyMaterializedStateFile(
     stateStats = await lstat(stateFilePath);
   } catch (error) {
     if (isEnoent(error)) {
-      return true;
+      return "missing";
     }
     throw error;
   }
@@ -200,7 +265,7 @@ async function verifyMaterializedStateFile(
       `Materialized comment-memory file "${stateFilePath}" does not match any trusted ${trustedBotLogin} gh-aw comment on PR #${prNumber}.`,
     );
   }
-  return true;
+  return readPriorBaseline(trimmedContent);
 }
 
 export async function verifyAndCleanCommentMemory(
@@ -295,15 +360,20 @@ export async function verifyAndCleanCommentMemory(
 
   const commentMemoryDir =
     options.commentMemoryDir ?? DEFAULT_COMMENT_MEMORY_DIR;
-  const memoryDirExists = await verifyMaterializedStateFile(
+  const priorBaseline = await verifyMaterializedStateFile(
     commentMemoryDir,
     options.prNumber,
     trustedBotLogin,
     trustedBotBodies,
   );
-  const removedUnrelatedFiles = memoryDirExists
-    ? await removeUnrelatedMemoryFiles(commentMemoryDir)
-    : [];
+  const removedUnrelatedFiles =
+    priorBaseline !== null
+      ? await removeUnrelatedMemoryFiles(commentMemoryDir)
+      : [];
 
-  return { scannedComments, removedUnrelatedFiles };
+  return {
+    scannedComments,
+    removedUnrelatedFiles,
+    priorBaseline: priorBaseline ?? "missing",
+  };
 }

@@ -117,6 +117,365 @@ async function createConsumerRepoFixture(
   return { source, consumer, baseSha, expectedHeadSha };
 }
 
+function sharedText(first: string, last: string): string {
+  return [first, "2", "3", "4", "5", "6", "7", "8", last, ""].join("\n");
+}
+
+async function createIncrementalReviewFixture(t: test.TestContext) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "review-incremental-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "origin");
+  await mkdir(source);
+  const gitAt = async (cwd: string, ...args: string[]) =>
+    (await execute("git", ["-C", cwd, ...args])).stdout.trim();
+  const git = (...args: string[]) => gitAt(source, ...args);
+  const commit = async (message: string, files: Record<string, string>) => {
+    for (const [name, content] of Object.entries(files)) {
+      await writeFile(path.join(source, name), content);
+    }
+    await git("add", ".");
+    await git("commit", "-qm", message);
+    return git("rev-parse", "HEAD");
+  };
+
+  await git("init", "-q", "-b", "main");
+  await git("config", "user.email", "test@example.invalid");
+  await git("config", "user.name", "Test");
+  await git("config", "commit.gpgsign", "false");
+  const rootCommit = await commit("initial repository", {
+    "review.md": "Old criteria\n",
+    "shared.txt": sharedText("base header", "base footer"),
+    "a-overlap.txt": sharedText("base header", "base footer"),
+  });
+  const mergeBase = await commit("fork point", {
+    "main-history.txt": "Original target branch\n",
+  });
+  await git("switch", "-qd", mergeBase);
+  const reviewedHead = await commit("reviewed PR edits", {
+    "reviewed.txt": "Already reviewed\n",
+    "shared.txt": sharedText("base header", "PR footer"),
+    "a-overlap.txt": sharedText("base header", "PR footer"),
+  });
+  await git("switch", "-q", "main");
+
+  async function prepare(
+    baseSha: string,
+    expectedHeadSha: string,
+    priorState = (state: string) => state,
+  ) {
+    const consumer = path.join(root, "consumer");
+    await git("update-ref", "refs/pull/42/head", expectedHeadSha);
+    await execute("git", [
+      "clone",
+      "--quiet",
+      "--no-local",
+      "--single-branch",
+      "--branch",
+      "main",
+      source,
+      consumer,
+    ]);
+    await gitAt(consumer, "switch", "-qd", baseSha);
+    const consumerGit = (...args: string[]) => gitAt(consumer, ...args);
+    await assert.rejects(
+      consumerGit("cat-file", "-e", `${reviewedHead}^{commit}`),
+    );
+    const commentMemoryDir = path.join(root, "comment-memory");
+    await mkdir(commentMemoryDir);
+    const state = priorState(
+      [
+        "# AI Review State",
+        "",
+        "## Baseline",
+        "",
+        `- \`base_sha\`: \`${mergeBase}\``,
+        `- \`merge_base_sha\`: \`${mergeBase}\``,
+        `- \`reviewed_head_sha\`: \`${reviewedHead}\``,
+        "- `prior_review_id`: `none`",
+        "",
+      ].join("\n"),
+    );
+    await writeFile(path.join(commentMemoryDir, "ai-review-state.md"), state);
+    const { baseUrl } = await startGitHubApiServer(t, (_req, res) => {
+      respondJson(res, 200, [
+        {
+          id: 1,
+          user: { login: "github-actions[bot]", type: "Bot" },
+          body: [
+            "``````gh-aw-comment-memory:ai-review-state",
+            state.trim(),
+            "``````",
+            "<!-- gh-aw-agentic-workflow: AI Review -->",
+          ].join("\n"),
+        },
+      ]);
+    });
+    const prepared = await prepareReview(
+      consumer,
+      {
+        model: undefined,
+        reasoningEffort: "high",
+        reviewPromptPath: "review.md",
+      },
+      { baseSha, expectedHeadSha, prNumber: 42 },
+      "fake-token",
+      { repository: "octo/consumer", apiBaseUrl: baseUrl, commentMemoryDir },
+    );
+    return { ...prepared, consumerGit };
+  }
+
+  return { git, commit, prepare, rootCommit, mergeBase, reviewedHead };
+}
+
+function assertIncrementalSummary(
+  summary: string,
+  priorMergeBase: string,
+  reviewedHead: string,
+  head: string,
+  empty = false,
+) {
+  const section = summary.slice(summary.indexOf("\nIncremental Status:"));
+  assert.match(section, /^\nIncremental Status: eligible\n/u);
+  assert.ok(section.includes(`Prior Merge Base SHA: ${priorMergeBase}\n`));
+  assert.ok(section.includes(`Prior Reviewed Head SHA: ${reviewedHead}\n`));
+  const tree = section.match(/^Incremental Base Tree: ([0-9a-f]{40})$/mu)?.[1];
+  assert.ok(tree);
+  assert.ok(section.includes(`Incremental Comparison: ${tree}..${head}\n`));
+  assert.ok(section.includes(`Incremental Delta Empty: ${empty}\n`));
+  return { tree, section };
+}
+
+test("keeps an incremental baseline when the target tip advances without changing the PR merge base", async (t) => {
+  const { git, commit, prepare, mergeBase, reviewedHead } =
+    await createIncrementalReviewFixture(t);
+  const targetTip = await commit("new target governance", {
+    "review.md": "Latest criteria\n",
+    "upstream.txt": "Not in the PR contribution\n",
+  });
+  await git("switch", "-qd", reviewedHead);
+  const head = await commit("new PR edits", { "follow-up.txt": "New work\n" });
+
+  const { diffSummary, reviewPrompt, consumerGit } = await prepare(
+    targetTip,
+    head,
+  );
+  assert.equal(reviewPrompt?.content, "Latest criteria\n");
+  assert.ok(diffSummary.includes(`Comparison: ${mergeBase}..${head}\n`));
+  const { tree } = assertIncrementalSummary(
+    diffSummary,
+    mergeBase,
+    reviewedHead,
+    head,
+  );
+  const reviewedTree = await consumerGit("rev-parse", `${reviewedHead}^{tree}`);
+  assert.equal(tree, reviewedTree);
+  assert.doesNotMatch(diffSummary, /Same-File Upstream Overlaps:/u);
+});
+
+for (const sync of ["merge", "rebase"] as const) {
+  test(`excludes landed target work from the incremental delta after a clean ${sync}`, async (t) => {
+    const { git, commit, prepare, mergeBase, reviewedHead } =
+      await createIncrementalReviewFixture(t);
+    const targetTip = await commit("advance main", {
+      "upstream.txt": "Landed on main\n",
+    });
+    await git("switch", "-qd", reviewedHead);
+    if (sync === "merge") {
+      await git("merge", "--quiet", "--no-edit", "main");
+    } else {
+      await git("rebase", "--quiet", "main");
+    }
+    const head = await commit("new PR edits", {
+      "follow-up.txt": "New work\n",
+    });
+    if (sync === "rebase") {
+      await assert.rejects(
+        git("merge-base", "--is-ancestor", reviewedHead, head),
+        {
+          code: 1,
+        },
+      );
+    }
+
+    const { diffSummary, consumerGit } = await prepare(targetTip, head);
+    assert.ok(diffSummary.includes(`Merge Base SHA: ${targetTip}\n`));
+    const { tree, section } = assertIncrementalSummary(
+      diffSummary,
+      mergeBase,
+      reviewedHead,
+      head,
+    );
+    assert.equal(
+      await consumerGit("diff", "--name-only", tree, head),
+      "follow-up.txt",
+    );
+    assert.match(section, /create mode 100644 follow-up\.txt/u);
+    assert.doesNotMatch(section, /upstream\.txt|reviewed\.txt/u);
+    assert.match(section, /^Same-File Upstream Overlaps: none$/mu);
+    assert.equal(await consumerGit("cat-file", "-t", reviewedHead), "commit");
+    assert.equal(await consumerGit("rev-parse", "FETCH_HEAD"), head);
+    assert.equal(await consumerGit("rev-parse", "HEAD"), targetTip);
+    assert.equal(await consumerGit("status", "--porcelain"), "");
+  });
+}
+
+test("lists clean same-file upstream overlaps even when the incremental delta is empty", async (t) => {
+  const { git, commit, prepare, mergeBase, reviewedHead } =
+    await createIncrementalReviewFixture(t);
+  const targetTip = await commit("edit separate lines in the same files", {
+    "shared.txt": sharedText("upstream header", "base footer"),
+    "a-overlap.txt": sharedText("upstream header", "base footer"),
+    "upstream.txt": "Only changed on main\n",
+  });
+  await git("switch", "-qd", reviewedHead);
+  await git("merge", "--quiet", "--no-edit", "main");
+  const head = await git("rev-parse", "HEAD");
+
+  const { diffSummary, consumerGit } = await prepare(targetTip, head);
+  const { section, tree } = assertIncrementalSummary(
+    diffSummary,
+    mergeBase,
+    reviewedHead,
+    head,
+    true,
+  );
+  assert.match(
+    section,
+    /^Same-File Upstream Overlaps: a-overlap\.txt, shared\.txt$/mu,
+  );
+  assert.equal(await consumerGit("diff", "--name-only", tree, head), "");
+  assert.match(diffSummary, /reviewed\.txt/u);
+  assert.match(section, /\(no file changes\)/u);
+});
+
+test("uses the previous reviewed tree after a same-base amend force-push", async (t) => {
+  const { git, commit, prepare, mergeBase, reviewedHead } =
+    await createIncrementalReviewFixture(t);
+  await git("switch", "-qd", reviewedHead);
+  await commit("follow-up to fold into the prior patch", {
+    "follow-up.txt": "New work\n",
+  });
+  await git("reset", "--soft", reviewedHead);
+  await git("commit", "--amend", "--no-edit", "--quiet");
+  const head = await git("rev-parse", "HEAD");
+  await assert.rejects(git("merge-base", "--is-ancestor", reviewedHead, head), {
+    code: 1,
+  });
+
+  const { diffSummary, consumerGit } = await prepare(mergeBase, head);
+  const { tree } = assertIncrementalSummary(
+    diffSummary,
+    mergeBase,
+    reviewedHead,
+    head,
+  );
+  assert.equal(
+    await consumerGit("diff", "--name-only", tree, head),
+    "follow-up.txt",
+  );
+});
+
+test("falls back to full review when transplanting prior edits conflicts", async (t) => {
+  const { git, commit, prepare, reviewedHead } =
+    await createIncrementalReviewFixture(t);
+  const targetTip = await commit("edit the same line as the PR", {
+    "shared.txt": sharedText("base header", "upstream footer"),
+  });
+  await git("switch", "-qd", reviewedHead);
+  await assert.rejects(git("merge", "--quiet", "--no-edit", "main"), {
+    code: 1,
+  });
+  const head = await commit("resolve the merge in the PR", {
+    "shared.txt": sharedText("base header", "manually resolved footer"),
+  });
+
+  const { diffSummary } = await prepare(targetTip, head);
+  assert.match(
+    diffSummary,
+    /^Incremental Status: fallback-full \(prior reviewed tree could not be transplanted cleanly\)$/mu,
+  );
+  assert.doesNotMatch(diffSummary, /^Incremental Base Tree:/mu);
+  assert.ok(diffSummary.includes(`Comparison: ${targetTip}..${head}\n`));
+});
+
+test("falls back to full review when the current merge base is on a different target history", async (t) => {
+  const { git, commit, prepare, rootCommit, mergeBase, reviewedHead } =
+    await createIncrementalReviewFixture(t);
+  await git("switch", "-qd", rootCommit);
+  const newTarget = await commit("different target history", {
+    "alternate.txt": "New target\n",
+  });
+  await git("branch", "-f", "main", newTarget);
+  await git("cherry-pick", reviewedHead);
+  const head = await git("rev-parse", "HEAD");
+
+  const { diffSummary, consumerGit } = await prepare(newTarget, head);
+  assert.equal(await consumerGit("cat-file", "-t", mergeBase), "commit");
+  assert.match(
+    diffSummary,
+    /^Incremental Status: fallback-full \(prior merge base is not an ancestor of the current merge base\)$/mu,
+  );
+  assert.ok(diffSummary.includes(`Comparison: ${newTarget}..${head}\n`));
+});
+
+test("continues preparation with a full diff when origin no longer has the previous head", async (t) => {
+  const { git, commit, prepare, mergeBase, reviewedHead } =
+    await createIncrementalReviewFixture(t);
+  await git("switch", "-qd", mergeBase);
+  const head = await commit("rewrite prior patch", {
+    "change.txt": "New PR work\n",
+  });
+  await git("reflog", "expire", "--expire=now", "--all");
+  await git("prune", "--expire=now");
+  await assert.rejects(git("cat-file", "-e", `${reviewedHead}^{commit}`));
+
+  const { diffSummary, consumerGit } = await prepare(mergeBase, head);
+  assert.match(
+    diffSummary,
+    /^Incremental Status: fallback-full \(prior reviewed head unavailable\)$/mu,
+  );
+  assert.ok(diffSummary.includes(`Comparison: ${mergeBase}..${head}\n`));
+  assert.match(diffSummary, /change\.txt/u);
+  assert.equal(await consumerGit("rev-parse", "FETCH_HEAD"), head);
+});
+
+for (const [name, priorState] of [
+  [
+    "legacy snapshots without a prior merge base",
+    (state: string) => state.replace(/^- `merge_base_sha`: .*\n/mu, ""),
+  ],
+  [
+    "an invalid prior head SHA",
+    (state: string) =>
+      state.replace(
+        /(?<=^- `reviewed_head_sha`: `)[0-9a-f]{40}(?=`$)/mu,
+        "A".repeat(40),
+      ),
+  ],
+  [
+    "a prior merge base outside the Baseline section",
+    (state: string) =>
+      state
+        .replace(/^- `merge_base_sha`: (.*)\n/mu, "")
+        .concat(
+          `\n## Reviewer notes\n\n${state.match(/^- `merge_base_sha`: .*$/mu)?.[0] ?? ""}\n`,
+        ),
+  ],
+] as const) {
+  test(`falls back to full review for ${name}`, async (t) => {
+    const { prepare, mergeBase, reviewedHead } =
+      await createIncrementalReviewFixture(t);
+    const { diffSummary } = await prepare(mergeBase, reviewedHead, priorState);
+    assert.match(
+      diffSummary,
+      /^Incremental Status: fallback-full \(missing or invalid prior merge_base_sha or reviewed_head_sha\)$/mu,
+    );
+    assert.ok(
+      diffSummary.includes(`Comparison: ${mergeBase}..${reviewedHead}\n`),
+    );
+  });
+}
+
 test("prepares a separate consumer's base criteria and head objects without executing head code", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "review-evidence-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -169,6 +528,10 @@ test("prepares a separate consumer's base criteria and head objects without exec
   assert.match(settings.diffSummary, /review\.md/u);
   assert.match(settings.diffSummary, /package\.json/u);
   assert.match(settings.diffSummary, /create mode 100644 package\.json/u);
+  assert.match(
+    settings.diffSummary,
+    /^Incremental Status: fallback-full \(no prior review memory\)$/mu,
+  );
   assert.equal(settings.commentMemory.scannedComments, 0);
   assert.deepEqual(settings.commentMemory.removedUnrelatedFiles, []);
   assert.equal(api.requests.length, 1);
@@ -321,7 +684,17 @@ test("forced full review adds an explicit signal without clearing prior memory o
     await createConsumerRepoFixture(root);
   const commentMemoryDir = path.join(root, "comment-memory");
   await mkdir(commentMemoryDir);
-  const stateBody = "# AI Review State\n\n## Baseline\n- round: 4\n";
+  const stateBody = [
+    "# AI Review State",
+    "",
+    "## Baseline",
+    `- \`base_sha\`: \`${baseSha}\``,
+    `- \`merge_base_sha\`: \`${baseSha}\``,
+    `- \`reviewed_head_sha\`: \`${expectedHeadSha}\``,
+    "- `prior_review_id`: `none`",
+    "- round: 4",
+    "",
+  ].join("\n");
   const statePath = path.join(commentMemoryDir, "ai-review-state.md");
   await writeFile(statePath, `${stateBody}\n`);
   const api = await startGitHubApiServer(t, (_req, res) => {
@@ -370,6 +743,14 @@ test("forced full review adds an explicit signal without clearing prior memory o
     explicitFalse.repositoryReviewPrompt,
     ordinary.repositoryReviewPrompt,
   );
+  assertIncrementalSummary(
+    ordinary.diffSummary,
+    baseSha,
+    expectedHeadSha,
+    expectedHeadSha,
+    true,
+  );
+  assert.equal(explicitFalse.diffSummary, ordinary.diffSummary);
   const forced = await prepareReview(
     consumer,
     inputs,
@@ -392,7 +773,14 @@ test("forced full review adds an explicit signal without clearing prior memory o
     forced.repositoryReviewPrompt,
     /leave prior memory untouched.*incomplete/iu,
   );
-  assert.equal(forced.diffSummary, ordinary.diffSummary);
+  assert.match(
+    forced.diffSummary,
+    /^Incremental Status: fallback-full \(explicit full review\)$/mu,
+  );
+  assert.equal(
+    forced.diffSummary.split("\nIncremental Status:")[0],
+    ordinary.diffSummary.split("\nIncremental Status:")[0],
+  );
   assert.equal(await readFile(statePath, "utf8"), `${stateBody}\n`);
 
   await writeFile(statePath, "Mismatched prior memory\n");

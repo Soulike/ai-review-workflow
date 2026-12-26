@@ -1,5 +1,10 @@
 # Adopt knowledge-base pull-request review Skill as the core review methodology
 
+> **Incremental Git input updated by
+> [ADR 0015](0015-precompute-incremental-review-baselines-in-ci.md):**
+> CI supplies the incremental comparison and Git eligibility; the Skill
+> continues to own review methodology and public output.
+
 > **Updated output-contract boundary:** The minimal CI `<sub>` footer override
 > described below (`<sub>` wrapper with the reviewed commit link and model) was
 > retired so `workflow-review-pull-request` owns the entire review metadata
