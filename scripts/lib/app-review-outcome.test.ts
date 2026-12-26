@@ -105,25 +105,6 @@ test("dispatch skips and failures remain distinct from engine failures", async (
   );
 });
 
-test("trusted stage failures keep their specific recovery instead of becoming engine failures", async () => {
-  for (const [stage, expected] of [
-    ["threat-detection", "threat-detection"],
-    ["comment-memory", "comment-memory"],
-    ["publication", "publication"],
-    ["engine", "engine"],
-    ["unavailable", "engine"],
-  ] as const) {
-    assert.deepEqual(
-      await appReviewOutcome({
-        ...base,
-        deepseekResult: "failure",
-        stageFailure: stage,
-      }),
-      { state: "error", code: expected },
-    );
-  }
-});
-
 test("carries an explicitly selected full mode without inventing one when absent", async (t) => {
   const directory = await mkdtemp(path.join(process.cwd(), ".app-mode-test-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

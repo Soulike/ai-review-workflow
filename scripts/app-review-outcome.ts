@@ -13,7 +13,6 @@ const outcome = await appReviewOutcome({
   errorField: environment.AI_REVIEW_ERROR_FIELD ?? "",
   staleReason: environment.AI_REVIEW_STALE_REASON ?? "",
   resultFile: environment.AI_REVIEW_RESULT_FILE ?? "",
-  stageFailure: environment.AI_REVIEW_STAGE_FAILURE ?? "",
 });
 const output = [
   `state=${outcome.state}`,

@@ -29,14 +29,6 @@ const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/u;
 type Git = (...args: string[]) => Promise<string>;
 const DEFAULT_REPOSITORY_REVIEW_PROMPT =
   "No additional repository review criteria.\n";
-const FORCED_FULL_REVIEW_SECTION = [
-  "## Forced full review",
-  "",
-  "force-full: true",
-  "",
-  "The explicit /review full request is active. Execute a full three-dot merge-base..head review of the pull-request contribution, not an incremental review. Rebuild review memory fresh on completion only (write ai-review-state.md then); leave prior memory untouched if the review is incomplete, fails, or is cancelled.",
-  "",
-].join("\n");
 
 export type PrepareReviewCommentMemoryOptions = {
   readonly repository: string;
@@ -288,28 +280,15 @@ async function computeIncrementalBaseline(
 function renderRepositoryReviewPrompt(
   reviewPromptContent: string | null,
   consumerChecklistsIndex: string | null,
-  forceFull: boolean,
 ): string {
   const baseContent = reviewPromptContent ?? DEFAULT_REPOSITORY_REVIEW_PROMPT;
-  let prompt = baseContent;
-  if (consumerChecklistsIndex !== null) {
-    const trimmedBase = baseContent.trimEnd();
-    prompt =
-      trimmedBase.length === 0
-        ? consumerChecklistsIndex
-        : `${trimmedBase}\n\n${consumerChecklistsIndex}`;
+  if (consumerChecklistsIndex === null) {
+    return baseContent;
   }
-  if (!forceFull) {
-    return prompt;
-  }
-  const separator = prompt.endsWith("\n\n")
-    ? ""
-    : prompt.endsWith("\n")
-      ? "\n"
-      : prompt.length === 0
-        ? ""
-        : "\n\n";
-  return `${prompt}${separator}${FORCED_FULL_REVIEW_SECTION}`;
+  const trimmedBase = baseContent.trimEnd();
+  return trimmedBase.length === 0
+    ? consumerChecklistsIndex
+    : `${trimmedBase}\n\n${consumerChecklistsIndex}`;
 }
 
 async function resolveMergeBase(
@@ -468,7 +447,6 @@ export async function prepareReview(
     repositoryReviewPrompt: renderRepositoryReviewPrompt(
       settings.reviewPrompt?.content ?? null,
       consumerChecklists?.indexSection ?? null,
-      forceFull,
     ),
     commentMemory: {
       scannedComments: verifiedCommentMemory?.scannedComments ?? 0,

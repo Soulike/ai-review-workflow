@@ -1,9 +1,12 @@
 import { parseArgs } from "node:util";
 import { Octokit } from "@octokit/rest";
+import type { FailedJob } from "./check-run-progress.ts";
 
 export const CHECK_RUN_NAME = "AI Review";
 export const DEFAULT_GITHUB_API_URL = "https://api.github.com";
 const USER_AGENT = "Soulike-ai-review-workflow";
+const MAX_FAILED_JOBS_SUMMARY_LENGTH = 2_000;
+const MAX_FAILED_ENTRY_CODE_POINTS = 400;
 
 export type CheckRunOutcome =
   | {
@@ -14,7 +17,13 @@ export type CheckRunOutcome =
   | { state: "stale"; reason?: string }
   | { state: "disabled" }
   | { state: "cancelled" }
-  | { state: "error"; code?: string; field?: string; message?: string };
+  | {
+      state: "error";
+      code?: string;
+      field?: string;
+      message?: string;
+      failedJobs?: readonly FailedJob[];
+    };
 
 export type CheckRunContext = {
   mode?: string;
@@ -224,6 +233,53 @@ function escapeDiagnostic(value: string): string {
     .replaceAll("\\", "&#92;");
 }
 
+function normalizeJobLabel(value: string): string {
+  return Array.from(value, (character) => {
+    const code = character.charCodeAt(0);
+    return code <= 0x20 || code === 0x7f ? " " : character;
+  })
+    .join("")
+    .replace(/ +/gu, " ")
+    .trim();
+}
+
+function formatFailedJobs(
+  failedJobs: readonly FailedJob[] | undefined,
+): string | undefined {
+  if (failedJobs === undefined || failedJobs.length === 0) return undefined;
+  const entries: string[] = [];
+  for (const item of failedJobs) {
+    const job = normalizeJobLabel(item.job);
+    if (job === "") continue;
+    const steps = item.steps
+      .map((step) => normalizeJobLabel(step))
+      .filter((step) => step !== "");
+    const rawEntry = steps.length > 0 ? `${job} (${steps.join(", ")})` : job;
+    const codePoints = Array.from(rawEntry);
+    const bounded =
+      codePoints.length > MAX_FAILED_ENTRY_CODE_POINTS
+        ? `${codePoints.slice(0, MAX_FAILED_ENTRY_CODE_POINTS - 3).join("")}...`
+        : rawEntry;
+    entries.push(escapeDiagnostic(bounded));
+  }
+  if (entries.length === 0) return undefined;
+  const suffix = "; ... (see job table below)";
+  const kept: string[] = [];
+  let length = 0;
+  for (const entry of entries) {
+    const separator = kept.length === 0 ? 0 : 2;
+    if (length + separator + entry.length <= MAX_FAILED_JOBS_SUMMARY_LENGTH) {
+      kept.push(entry);
+      length += separator + entry.length;
+      continue;
+    }
+    return kept.length === 0
+      ? `${entry}${suffix}`
+      : `${kept.join("; ")}${suffix}`;
+  }
+  return kept.join("; ");
+}
+
 function configDiagnostic(
   message: string | undefined,
   field: string | undefined,
@@ -267,9 +323,6 @@ function failure(
 ):
   | "config"
   | "engine"
-  | "threat"
-  | "memory"
-  | "publication"
   | "dispatch"
   | "search"
   | "github"
@@ -290,29 +343,6 @@ function failure(
     case "engine-error":
     case "engine failed":
       return "engine";
-    case "threat":
-    case "threat-detection":
-    case "threat_detection":
-    case "threat-detection-failed":
-    case "threat-detection-failure":
-    case "threat detection failed":
-      return "threat";
-    case "comment-memory":
-    case "comment-memory-origin":
-    case "comment_memory_origin":
-    case "comment-memory-origin-guard":
-    case "memory":
-    case "memory-origin":
-    case "comment-memory origin failed":
-      return "memory";
-    case "publication":
-    case "publication-failed":
-    case "publication-failure":
-    case "publish":
-    case "safe-outputs":
-    case "safe_outputs":
-    case "publication failed":
-      return "publication";
     case "dispatch":
     case "dispatch-failed":
     case "dispatch-failure":
@@ -514,42 +544,23 @@ export function checkRunOutcome(
       switch (kind) {
         case "cancelled":
           return checkRunOutcome({ state: "cancelled" }, safeContext, url);
-        case "engine":
+        case "engine": {
+          const failedSummary = formatFailedJobs(outcome.failedJobs);
+          const body = [
+            "Failure: the review engine did not complete; a verdict and publication cannot be confirmed.",
+            ...(failedSummary === undefined
+              ? []
+              : [`Failed: ${failedSummary}`]),
+          ].join("\n");
           return result(
             "failure",
             "engine failed",
             safeContext,
-            "Failure: the review engine did not complete; a verdict and publication cannot be confirmed.",
+            body,
             "Inspect the linked public Actions log, resolve the engine failure, then click Re-run or comment /review.",
             url,
           );
-        case "threat":
-          return result(
-            "failure",
-            "threat detection failed",
-            safeContext,
-            "Failure: threat detection did not complete; a verdict and publication cannot be confirmed.",
-            "Inspect the linked public Actions log and resolve the threat-detection failure before clicking Re-run or commenting /review.",
-            url,
-          );
-        case "memory":
-          return result(
-            "failure",
-            "comment-memory origin failed",
-            safeContext,
-            "Failure: review memory origin verification failed; review publication cannot be confirmed.",
-            "Inspect the linked public Actions log; remove the untrusted comment-memory block if identified, then click Re-run or comment /review full.",
-            url,
-          );
-        case "publication":
-          return result(
-            "failure",
-            "publication failed",
-            safeContext,
-            "Failure: review publication did not complete; the review may be unpublished or partially published.",
-            "Inspect the linked public Actions log and existing PR comments before clicking Re-run or commenting /review to reconcile publication.",
-            url,
-          );
+        }
         case "dispatch":
           return result(
             "failure",

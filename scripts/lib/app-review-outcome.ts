@@ -13,7 +13,6 @@ export type AppReviewOutcomeInput = {
   errorField: string;
   staleReason: string;
   resultFile: string;
-  stageFailure?: string;
 };
 
 function failure(code = "engine"): CheckRunOutcome {
@@ -49,13 +48,7 @@ export async function appReviewOutcome(
         : "";
   if (engineResult === "cancelled") return { state: "cancelled" };
   if (engineResult !== "success") {
-    return failure(
-      input.stageFailure === "threat-detection" ||
-        input.stageFailure === "comment-memory" ||
-        input.stageFailure === "publication"
-        ? input.stageFailure
-        : "engine",
-    );
+    return failure();
   }
   try {
     const result = readReviewResult(

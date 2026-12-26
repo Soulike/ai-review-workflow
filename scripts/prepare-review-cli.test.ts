@@ -189,7 +189,6 @@ test("prepare-review CLI wires env vars, computes three-dot diff, embeds additiv
     promptText,
     /^CLI base prompt\.\n\n## Additional consumer review checklists/u,
   );
-  assert.doesNotMatch(promptText, /force-full/u);
   assert.match(promptText, /`consumer:domain`/u);
   assert.match(promptText, /`consumer:security`/u);
 
@@ -377,7 +376,7 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
   const staging = path.join(root, "staging", "checklists");
   await mkdir(home, { recursive: true });
   await mkdir(commentMemoryDir, { recursive: true });
-  await mkdir(path.join(source, "custom-checklists"), { recursive: true });
+  await mkdir(source, { recursive: true });
   const statePath = path.join(commentMemoryDir, "ai-review-state.md");
   const verifierOutput = path.join(root, "verify-comment-memory.outputs");
   const bot = "review-app[bot]";
@@ -389,10 +388,6 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
   await git(source, "config", "user.email", "cli@example.invalid");
   await git(source, "config", "user.name", "CLI Test");
   await writeFile(path.join(source, "review.md"), "App base criteria.\n");
-  await writeFile(
-    path.join(source, "custom-checklists", "domain.md"),
-    "---\ndescription: App consumer checklist.\n---\nCheck domain.\n",
-  );
   await git(source, "add", ".");
   await git(source, "commit", "-qm", "base");
   const base = await git(source, "rev-parse", "HEAD");
@@ -497,11 +492,7 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
     { env },
   );
   assert.match(stdout, /force-full: true/u);
-  assert.match(
-    await readFile(prompt, "utf8"),
-    /^App base criteria\.\n\n## Forced full review/u,
-  );
-  assert.match(await readFile(prompt, "utf8"), /force-full: true/u);
+  assert.equal(await readFile(prompt, "utf8"), "App base criteria.\n");
   const forcedDiff = await readFile(diff, "utf8");
   assert.match(forcedDiff, /change\.txt/u);
   assert.doesNotMatch(forcedDiff, /Incremental Comparison:/u);
@@ -555,23 +546,18 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
       AI_REVIEW_FORCE_FULL: "true",
     },
   });
-  assert.match(await readFile(prompt, "utf8"), /force-full: true/u);
-  assert.equal(await readFile(statePath, "utf8"), stateBody);
-
-  await execute(process.execPath, args, {
-    env: {
-      ...env,
-      AI_REVIEW_TRUSTED_BOT_LOGIN: bot,
-      AI_REVIEW_FORCE_FULL: "true",
-      AI_REVIEW_CHECKLISTS_PATH: "custom-checklists",
+  assert.equal(await readFile(prompt, "utf8"), "App base criteria.\n");
+  assert.deepEqual(JSON.parse(await readFile(baselineOutput, "utf8")), {
+    baseSha: base,
+    mergeBaseSha: base,
+    headSha: head,
+    comparison: `${base}..${head}`,
+    forceFull: true,
+    incremental: {
+      status: "fallback-full",
+      reason: "explicit full review",
     },
   });
-  const withChecklist = await readFile(prompt, "utf8");
-  assert.match(withChecklist, /consumer:domain/u);
-  assert.ok(
-    withChecklist.indexOf("consumer:domain") <
-      withChecklist.indexOf("## Forced full review"),
-  );
   assert.equal(await readFile(statePath, "utf8"), stateBody);
 
   await assert.rejects(

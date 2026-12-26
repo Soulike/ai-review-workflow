@@ -201,8 +201,109 @@ test("attaches final raw job timings before the terminal update without deriving
   );
   assert.equal(
     update.body.output.text,
-    `| Job | Status / conclusion | Elapsed | Active step |\n| --- | --- | --- | --- |\n| [Engine / optional diagnostics](${detailsUrl}/job/789) | failure | 1m 30s |  |`,
+    `| Job | Status / conclusion | Elapsed | Step |\n| --- | --- | --- | --- |\n| [Engine / optional diagnostics](${detailsUrl}/job/789) | failure | 1m 30s |  |`,
   );
+  assert.ok("summary" in update.body.output);
+  assert.doesNotMatch(String(update.body.output.summary), /^Failed:/mu);
+});
+
+test("surfaces raw failed jobs and steps in both summary and table on engine failure and degrades cleanly on lookup failure", async (t) => {
+  const api = await fakeGitHub(t, (request) => {
+    if (request.method === "GET") {
+      return {
+        status: 200,
+        body: {
+          total_count: 2,
+          jobs: [
+            {
+              name: "Engine (DeepSeek Web MCP) / agent",
+              html_url: `${detailsUrl}/job/101`,
+              status: "completed",
+              conclusion: "failure",
+              started_at: "2026-01-02T03:04:00Z",
+              completed_at: "2026-01-02T03:05:00Z",
+              steps: [
+                {
+                  name: "Verify comment-memory origin",
+                  status: "completed",
+                  conclusion: "failure",
+                },
+              ],
+            },
+            {
+              name: "Engine (DeepSeek Web MCP) / AI review gate",
+              html_url: `${detailsUrl}/job/102`,
+              status: "completed",
+              conclusion: "failure",
+              started_at: "2026-01-02T03:05:00Z",
+              completed_at: "2026-01-02T03:05:05Z",
+              steps: [
+                {
+                  name: "Require completed review stages",
+                  status: "completed",
+                  conclusion: "failure",
+                },
+              ],
+            },
+          ],
+        },
+      };
+    }
+    return { status: 200, body: { id: 456 } };
+  });
+
+  await run(
+    api.url,
+    [...baseArgs, "--state", "error", "--error-code", "engine"],
+    "installation-token",
+    progressEnv,
+  );
+
+  const patch = api.requests.at(-1);
+  assert.ok(patch && patch.method === "PATCH");
+  assert.ok(
+    patch.body !== null &&
+      typeof patch.body === "object" &&
+      "output" in patch.body &&
+      patch.body.output !== null &&
+      typeof patch.body.output === "object" &&
+      "summary" in patch.body.output &&
+      "text" in patch.body.output,
+  );
+  assert.match(
+    String(patch.body.output.summary),
+    /Failed: Engine \(DeepSeek Web MCP\) \/ agent \(Verify comment-memory origin\); Engine \(DeepSeek Web MCP\) \/ AI review gate \(Require completed review stages\)/u,
+  );
+  assert.match(
+    String(patch.body.output.text),
+    /\| failure \| 1m 0s \| Verify comment-memory origin \|/u,
+  );
+
+  const unavailable = await fakeGitHub(t, (request) =>
+    request.method === "GET"
+      ? { status: 503, body: { message: "Unavailable" } }
+      : { status: 200, body: { id: 456 } },
+  );
+  const degraded = await run(
+    unavailable.url,
+    [...baseArgs, "--state", "error", "--error-code", "engine"],
+    "installation-token",
+    progressEnv,
+  );
+  assert.match(degraded.stderr, /::warning::.*HTTP 503/u);
+  const fallbackPatch = unavailable.requests.at(-1);
+  assert.ok(
+    fallbackPatch &&
+      fallbackPatch.method === "PATCH" &&
+      fallbackPatch.body !== null &&
+      typeof fallbackPatch.body === "object" &&
+      "output" in fallbackPatch.body &&
+      fallbackPatch.body.output !== null &&
+      typeof fallbackPatch.body.output === "object" &&
+      "summary" in fallbackPatch.body.output,
+  );
+  assert.doesNotMatch(String(fallbackPatch.body.output.summary), /^Failed:/mu);
+  assert.ok(!("text" in fallbackPatch.body.output));
 });
 
 test("warns about an unavailable jobs API without replacing the real blocking verdict or leaking API diagnostics", async (t) => {
@@ -436,24 +537,6 @@ const failureCases = [
     uncertainty: "a verdict and publication cannot be confirmed",
   },
   {
-    code: "threat-detection",
-    title: "threat detection failed",
-    hint: "threat-detection failure",
-    uncertainty: "a verdict and publication cannot be confirmed",
-  },
-  {
-    code: "comment-memory",
-    title: "comment-memory origin failed",
-    hint: "remove the untrusted comment-memory block",
-    uncertainty: "review publication cannot be confirmed",
-  },
-  {
-    code: "publication",
-    title: "publication failed",
-    hint: "existing PR comments",
-    uncertainty: "may be unpublished or partially published",
-  },
-  {
     code: "dispatch",
     title: "dispatch failed",
     hint: "retry safely",
@@ -485,7 +568,7 @@ const failureCases = [
   },
 ];
 
-test("maps blocking findings, explicit skips, and each stage failure without leaking unverified causes", async (t) => {
+test("maps blocking findings, explicit skips, and each failure code without leaking unverified causes", async (t) => {
   for (const scenario of [
     {
       args: ["--state", "ready", "--verdict", "needs-change"],

@@ -865,19 +865,7 @@ test("forced full review adds an explicit signal without clearing prior memory o
     status: "fallback-full",
     reason: "explicit full review",
   });
-  assert.match(forced.repositoryReviewPrompt, /force-full: true/u);
-  assert.match(
-    forced.repositoryReviewPrompt,
-    /full three-dot merge-base\.\.head review/u,
-  );
-  assert.match(
-    forced.repositoryReviewPrompt,
-    /rebuild review memory.*fresh.*on completion/iu,
-  );
-  assert.match(
-    forced.repositoryReviewPrompt,
-    /leave prior memory untouched.*incomplete/iu,
-  );
+  assert.equal(forced.repositoryReviewPrompt, ordinary.repositoryReviewPrompt);
   assert.doesNotMatch(forced.diffSummary, /Incremental Comparison:/u);
   assert.ok(
     ordinary.diffSummary.startsWith(

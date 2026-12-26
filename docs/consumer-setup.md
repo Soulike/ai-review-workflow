@@ -95,8 +95,8 @@ initial queued summary confirms that dispatch is being prepared. Once central
 preparation admits review, the summary refreshes about every 15 seconds with
 the model, reasoning effort, search backend, UTC observation time, and raw
 central jobs. Each row links to its job log and shows its status or conclusion,
-elapsed time, and active step. The central run link provides the full log
-without searching the central repository.
+elapsed time, and active or failed step. The central run link provides the full
+log without searching the central repository.
 
 The timestamp reflects the progress observer, not an inference heartbeat.
 If it stops changing or a step takes unexpectedly long, use the linked
@@ -127,12 +127,13 @@ for timeouts, permission separation, and cancellation limits.
 - **`enabled: false`**: `skipped` is neutral; if branch rules require a passing
   result, keep `enabled: true` or explicitly adjust the ruleset under your
   policy. Re-enable on `base` and rerun.
-- **Invalid config, dispatch, engine, threat-detection, memory, or publication
-  failure**: inspect the Check Run summary and its linked Actions log. For
-  invalid config, fix the exact field on `base`; for dispatch failure, rerun
-  safely (no prior review was published); for untrusted memory, remove the
-  reported untrusted comment; then rerun. Partial publication failures can
-  recover through a full review. Do not manufacture a passing check.
+- **Invalid config, dispatch, or engine failure**: inspect the Check Run
+  summary (which lists raw failed jobs and steps on engine failures when
+  available), its final job table, and its linked Actions log. For invalid
+  config, fix the exact field on `base`; for dispatch failure, rerun safely
+  (no prior review was published); for untrusted memory, remove the reported
+  untrusted comment; then rerun. Partial publication failures can recover
+  through a full review. Do not manufacture a passing check.
 - **Private repo or untrusted actor**: the Worker rejects private visibility
   fail-closed and never dispatches for an untrusted actor. A collaborator may
   use `Re-run` or `/review` after inspecting a public external PR. Ordinary

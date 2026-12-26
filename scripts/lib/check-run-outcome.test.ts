@@ -159,3 +159,74 @@ test("omits ancillary model text outside identifier syntax without blocking term
   assert.equal(failed.conclusion, "failure");
   assert.match(failed.output.summary, /Model: not available/u);
 });
+
+test("lists escaped raw failed jobs and steps in engine failure summaries without leaking to other errors", () => {
+  const withFailures = checkRunOutcome(
+    {
+      state: "error",
+      code: "engine",
+      failedJobs: [
+        {
+          job: "Engine (DeepSeek Web MCP) / agent",
+          steps: ["Verify comment-memory origin"],
+        },
+        {
+          job: "Engine / <bad> [job]\nline2",
+          steps: ["Run `step` & <check>"],
+        },
+        {
+          job: "Engine / detection",
+          steps: [],
+        },
+      ],
+    },
+    { mode: "incremental", model: "gpt-6.1-sol" },
+    detailsUrl,
+  );
+  assert.equal(withFailures.conclusion, "failure");
+  assert.equal(withFailures.output.title, "AI Review: engine failed");
+  assert.ok(
+    withFailures.output.summary.includes(
+      "Failure: the review engine did not complete; a verdict and publication cannot be confirmed.\n" +
+        "Failed: Engine (DeepSeek Web MCP) / agent (Verify comment-memory origin); " +
+        "Engine / &lt;bad&gt; &#91;job&#93; line2 (Run &#96;step&#96; &amp; &lt;check&gt;); " +
+        "Engine / detection\n" +
+        "Next action:",
+    ),
+  );
+  assert.equal(withFailures.output.summary.includes("<"), false);
+  assert.equal(withFailures.output.summary.includes(">"), false);
+
+  const withoutFailures = checkRunOutcome(
+    { state: "error", code: "engine", failedJobs: [] },
+    {},
+    detailsUrl,
+  );
+  assert.doesNotMatch(withoutFailures.output.summary, /^Failed:/mu);
+
+  const dispatchFailure = checkRunOutcome(
+    {
+      state: "error",
+      code: "dispatch",
+      failedJobs: [{ job: "Engine / agent", steps: ["Run Copilot"] }],
+    },
+    {},
+    detailsUrl,
+  );
+  assert.doesNotMatch(dispatchFailure.output.summary, /^Failed:/mu);
+
+  const oversized = checkRunOutcome(
+    {
+      state: "error",
+      code: "engine",
+      failedJobs: Array.from({ length: 40 }, (_, index) => ({
+        job: `Engine / job-${index}-${"x".repeat(80)}`,
+        steps: [`step-${index}`],
+      })),
+    },
+    {},
+    detailsUrl,
+  );
+  assert.match(oversized.output.summary, /\(see job table below\)/u);
+  assert.ok(oversized.output.summary.length < 4_000);
+});

@@ -53,10 +53,10 @@ Preparation remains read-only, and the agent receives no Checks write token.
 The live summary contains the resolved model, reasoning effort, search backend,
 UTC refresh time, and exact central run link. It forwards jobs in API order,
 using their original names, log links, status or available conclusion, elapsed
-time, and active step. Skipped jobs, the synchronizer itself, and the terminal
-reporter are excluded. There is no engine-stage translation table to maintain;
-new upstream jobs appear automatically. Oversized tables stop at a complete row
-and visibly link to the full central run.
+time, and active or failed step. Skipped jobs, the synchronizer itself, and the
+terminal reporter are excluded. There is no engine-stage translation table to
+maintain; new upstream jobs appear automatically. Oversized tables stop at a
+complete row and visibly link to the full central run.
 
 The synchronizer reads the existing consumer check before each update and
 stops if it is completed. Its PATCH contains only `details_url` and `output`,
@@ -80,11 +80,13 @@ detect peer-reference drift.
 
 Before its terminal PATCH, the reporter waits at most 35 seconds for an active
 synchronizer to complete; an absent or completed synchronizer needs no wait.
-The same renderer supplies a best-effort final timing table in `output.text`.
-A lookup failure warns and omits that table; a handoff timeout warns and
-continues with the available snapshot. Neither can replace the real verdict
-or suppress a terminal PATCH failure. Job observations use the current run
-attempt so an earlier rerun's reporter cannot end current progress.
+The same observation supplies a best-effort final timing table in `output.text`
+and, on engine failures, a concise escaped `Failed:` line of raw failed jobs
+and steps in `output.summary`. A lookup failure warns and omits those optional
+details; a handoff timeout warns and continues with the available snapshot.
+Neither can replace the real verdict or suppress a terminal PATCH failure. Job
+observations use the current run attempt so an earlier rerun's reporter cannot
+end current progress.
 
 The reporter downloads the latest matching verdict artifact in the current
 run only when the selected engine completed; it rejects absent or malformed

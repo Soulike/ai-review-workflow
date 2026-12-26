@@ -1,5 +1,8 @@
 import { parseCheckRunCli, reportCheckRun } from "./lib/check-run-outcome.ts";
-import { CheckRunProgress } from "./lib/check-run-progress.ts";
+import {
+  CheckRunProgress,
+  type FinalProgress,
+} from "./lib/check-run-progress.ts";
 
 const help = `Usage: node scripts/report-check-run.ts [options]
 
@@ -22,13 +25,14 @@ Update an existing AI Review Check Run on the consumer repository.
                           GITHUB_TOKEN, GH_TOKEN); scoped installation token
   -h, --help              Show this help.
 
-Failure codes: invalid-config, engine, threat-detection, comment-memory,
-publication, dispatch, missing-search-secret, github-api-error, invalid-input.
+Failure codes: invalid-config, engine, dispatch, missing-search-secret,
+github-api-error, invalid-input.
 If state is omitted, a verdict implies ready and an error implies error.
 Details may also come from GITHUB_RUN_URL or GITHUB_SERVER_URL + GITHUB_REPOSITORY
 + GITHUB_RUN_ID. Invalid input or GitHub API write failure exits nonzero.
-AI_REVIEW_PROGRESS_ENABLED=true adds optional final job timings using GH_TOKEN,
-GITHUB_RUN_ATTEMPT, AI_REVIEW_PROGRESS_JOB, and AI_REVIEW_REPORT_JOB.
+AI_REVIEW_PROGRESS_ENABLED=true adds optional final job timings and failed job/step
+names using GH_TOKEN, GITHUB_RUN_ATTEMPT, AI_REVIEW_PROGRESS_JOB, and
+AI_REVIEW_REPORT_JOB.
 `;
 
 try {
@@ -36,21 +40,26 @@ try {
   if (options === "help") {
     console.log(help);
   } else {
-    let jobTimings: string | undefined;
+    let progress: FinalProgress | undefined;
     if (process.env.AI_REVIEW_PROGRESS_ENABLED === "true") {
       try {
-        jobTimings = await CheckRunProgress.fromEnvironment(
-          process.env,
-        ).finish();
+        progress = await CheckRunProgress.fromEnvironment(process.env).finish();
       } catch {
         console.warn(
           "::warning::Could not initialize optional review progress; verify its workflow job references and run configuration. Publishing the terminal outcome without timing details.",
         );
       }
     }
+    const outcome =
+      options.outcome.state === "error" &&
+      progress !== undefined &&
+      progress.failedJobs.length > 0
+        ? { ...options.outcome, failedJobs: progress.failedJobs }
+        : options.outcome;
     const update = await reportCheckRun({
       ...options,
-      ...(jobTimings === undefined ? {} : { jobTimings }),
+      outcome,
+      ...(progress === undefined ? {} : { jobTimings: progress.table }),
     });
     console.log(
       `Updated AI Review Check Run ${options.checkRunId}: ${update.conclusion}.`,
