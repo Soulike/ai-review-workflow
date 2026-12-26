@@ -54,8 +54,35 @@ export type PrepareReviewOptions = {
   readonly verifiedPriorBaseline?: VerifiedPriorBaseline;
 };
 
+export const DEFAULT_REVIEW_BASELINE_OUTPUT = "/tmp/gh-aw/review-baseline.json";
+
+export type PreparedIncrementalBaseline =
+  | {
+      readonly status: "eligible";
+      readonly priorMergeBaseSha: string;
+      readonly priorReviewedHeadSha: string;
+      readonly baseTree: string;
+      readonly comparison: string;
+      readonly deltaEmpty: boolean;
+      readonly sameFileUpstreamOverlaps: readonly string[];
+    }
+  | {
+      readonly status: "fallback-full";
+      readonly reason: string;
+    };
+
+export type ReviewBaseline = {
+  readonly baseSha: string;
+  readonly mergeBaseSha: string;
+  readonly headSha: string;
+  readonly comparison: string;
+  readonly forceFull: boolean;
+  readonly incremental: PreparedIncrementalBaseline | null;
+};
+
 export type PreparedReview = ReviewSettings & {
   readonly mergeBaseSha: string;
+  readonly reviewBaseline: ReviewBaseline;
   readonly diffSummary: string;
   readonly forceFull: boolean;
   readonly repositoryReviewPrompt: string;
@@ -67,20 +94,37 @@ export type PreparedReview = ReviewSettings & {
   readonly guardrails: PreparedAgentGuardrails | null;
 };
 
+type IncrementalComputation = {
+  readonly baseline: PreparedIncrementalBaseline;
+  readonly diffStat: string | null;
+};
+
 function formatDiffSummary(
-  target: ReviewTarget,
-  mergeBaseSha: string,
+  baseline: ReviewBaseline,
   rawDiffStat: string,
+  incrementalDiffStat: string | null,
 ): string {
-  return [
-    `Base SHA: ${target.baseSha}`,
-    `Merge Base SHA: ${mergeBaseSha}`,
-    `Head SHA: ${target.expectedHeadSha}`,
-    `Comparison: ${mergeBaseSha}..${target.expectedHeadSha}`,
+  const lines = [
+    `Base SHA: ${baseline.baseSha}`,
+    `Merge Base SHA: ${baseline.mergeBaseSha}`,
+    `Head SHA: ${baseline.headSha}`,
+    `Comparison: ${baseline.comparison}`,
     "",
     rawDiffStat.trim() || "(no file changes)",
     "",
-  ].join("\n");
+  ];
+  if (
+    baseline.incremental?.status === "eligible" &&
+    incrementalDiffStat !== null
+  ) {
+    lines.push(
+      `Incremental Comparison: ${baseline.incremental.comparison}`,
+      "",
+      incrementalDiffStat.trim() || "(no file changes)",
+      "",
+    );
+  }
+  return lines.join("\n");
 }
 
 function diffStat(git: Git, before: string, after: string): Promise<string> {
@@ -99,8 +143,8 @@ async function hasCommit(git: Git, sha: string): Promise<boolean> {
   return (await git("cat-file", "-t", sha).catch(() => "")).trim() === "commit";
 }
 
-function fullReviewFallback(reason: string): string {
-  return `\nIncremental Status: fallback-full (${reason})\n`;
+function fullReviewFallback(reason: string): IncrementalComputation {
+  return { baseline: { status: "fallback-full", reason }, diffStat: null };
 }
 
 async function mergeTreeSafetyError(git: Git): Promise<string | null> {
@@ -124,7 +168,7 @@ async function sameFileUpstreamOverlaps(
   priorMergeBase: string,
   mergeBase: string,
   head: string,
-): Promise<string> {
+): Promise<readonly string[]> {
   const upstreamPaths = await git(
     "diff",
     "--name-only",
@@ -135,36 +179,27 @@ async function sameFileUpstreamOverlaps(
   const prPaths = new Set(
     (await git("diff", "--name-only", "-z", mergeBase, head)).split("\0"),
   );
-  return (
-    upstreamPaths
-      .split("\0")
-      .filter((file) => file !== "" && prPaths.has(file))
-      .sort()
-      .map((file) => {
-        const quoted = JSON.stringify(file);
-        return file === "none" || file.includes(",") || quoted !== `"${file}"`
-          ? quoted
-          : file;
-      })
-      .join(", ") || "none"
-  );
+  return upstreamPaths
+    .split("\0")
+    .filter((file) => file !== "" && prPaths.has(file))
+    .sort();
 }
 
-async function summarizeIncrementalBaseline(
+async function computeIncrementalBaseline(
   git: Git,
   fetchReviewedHead: (sha: string) => Promise<void>,
   prior: VerifiedPriorBaseline,
   mergeBaseSha: string,
   headSha: string,
   forceFull: boolean,
-): Promise<string> {
+): Promise<IncrementalComputation> {
   if (forceFull) {
     return fullReviewFallback("explicit full review");
   }
-  if (prior === "missing") {
+  if (prior.status === "missing") {
     return fullReviewFallback("no prior review memory");
   }
-  if (prior === "invalid") {
+  if (prior.status === "invalid") {
     return fullReviewFallback(
       "missing or invalid prior merge_base_sha or reviewed_head_sha",
     );
@@ -232,22 +267,19 @@ async function summarizeIncrementalBaseline(
           mergeBaseSha,
           headSha,
         )
-      : null;
-    return [
-      "",
-      "Incremental Status: eligible",
-      `Prior Merge Base SHA: ${prior.mergeBaseSha}`,
-      `Prior Reviewed Head SHA: ${prior.reviewedHeadSha}`,
-      `Incremental Base Tree: ${baseTree}`,
-      `Incremental Comparison: ${baseTree}..${headSha}`,
-      `Incremental Delta Empty: ${baseTree === headTree}`,
-      ...(overlaps === null
-        ? []
-        : [`Same-File Upstream Overlaps: ${overlaps}`]),
-      "",
-      stat.trim() || "(no file changes)",
-      "",
-    ].join("\n");
+      : [];
+    return {
+      baseline: {
+        status: "eligible",
+        priorMergeBaseSha: prior.mergeBaseSha,
+        priorReviewedHeadSha: prior.reviewedHeadSha,
+        baseTree,
+        comparison: `${baseTree}..${headSha}`,
+        deltaEmpty: baseTree === headTree,
+        sameFileUpstreamOverlaps: overlaps,
+      },
+      diffStat: stat,
+    };
   } catch {
     return fullReviewFallback("incremental diff unavailable");
   }
@@ -387,10 +419,10 @@ export async function prepareReview(
   const forceFull = options?.forceFull ?? false;
   const priorBaseline =
     verifiedCommentMemory?.priorBaseline ?? options?.verifiedPriorBaseline;
-  const incrementalSummary =
+  const incrementalComputation =
     priorBaseline === undefined
-      ? ""
-      : await summarizeIncrementalBaseline(
+      ? null
+      : await computeIncrementalBaseline(
           git,
           (sha) => fetchFromOrigin(sha, "--no-write-fetch-head"),
           priorBaseline,
@@ -398,6 +430,14 @@ export async function prepareReview(
           target.expectedHeadSha,
           forceFull,
         );
+  const reviewBaseline: ReviewBaseline = {
+    baseSha: target.baseSha,
+    mergeBaseSha,
+    headSha: target.expectedHeadSha,
+    comparison: `${mergeBaseSha}..${target.expectedHeadSha}`,
+    forceFull,
+    incremental: incrementalComputation?.baseline ?? null,
+  };
 
   // Validate workspace containment once before mutating checklist staging or hooks.
   const guardrailsPlan =
@@ -418,8 +458,12 @@ export async function prepareReview(
   return {
     ...settings,
     mergeBaseSha,
-    diffSummary:
-      formatDiffSummary(target, mergeBaseSha, rawDiffStat) + incrementalSummary,
+    reviewBaseline,
+    diffSummary: formatDiffSummary(
+      reviewBaseline,
+      rawDiffStat,
+      incrementalComputation?.diffStat ?? null,
+    ),
     forceFull,
     repositoryReviewPrompt: renderRepositoryReviewPrompt(
       settings.reviewPrompt?.content ?? null,

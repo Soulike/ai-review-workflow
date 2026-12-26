@@ -291,9 +291,11 @@ When changing workflow setup, preserve these implementation constraints:
   comment carries a `gh-aw-comment-memory` marker or if materialized
   `ai-review-state.md` lacks a matching trusted bot comment, removes unrelated
   `*.md` memory files so single-slot (`max: 1`) sync never yields
-  `completed_with_skips`, writes a read-only three-dot `merge-base..head` diff
-  summary and a precomputed incremental comparison or full-review fallback
-  to `/tmp/gh-aw/diff-summary.txt`
+  `completed_with_skips`, extracts the prior Git baseline from `ai-review-state.md`
+  YAML frontmatter (`vfile-matter`), writes the structured review baseline
+  (including precomputed incremental eligibility and same-file upstream
+  overlaps) to `/tmp/gh-aw/review-baseline.json` alongside readable diff stats
+  in `/tmp/gh-aw/diff-summary.txt`
   ([ADR 0015](docs/adr/0015-precompute-incremental-review-baselines-in-ci.md)),
   optionally stages additive consumer
   checklists from `checklists-path` in the exact `consumer` `base` checkout
@@ -307,7 +309,7 @@ When changing workflow setup, preserve these implementation constraints:
 
   The App verifies comment memory in a separate step so origin failures retain
   their own Check Run diagnostic. It passes only the validated prior Git
-  baseline (or its absence) to preparation, not the raw snapshot.
+  baseline JSON (or its absence) to preparation, not the raw snapshot.
 
   The preparation CLI accepts `--trusted-bot-login` (or
   `AI_REVIEW_TRUSTED_BOT_LOGIN`), defaulting to `github-actions[bot]`.

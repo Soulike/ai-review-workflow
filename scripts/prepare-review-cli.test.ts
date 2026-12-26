@@ -62,6 +62,11 @@ test("prepare-review CLI wires env vars, computes three-dot diff, embeds additiv
     "repository-review-prompt.md",
   );
   const diffSummaryOutput = path.join(root, "staging", "diff-summary.txt");
+  const reviewBaselineOutput = path.join(
+    root,
+    "staging",
+    "review-baseline.json",
+  );
   const commentMemoryDir = path.join(root, "staging", "comment-memory");
 
   await mkdir(path.join(source, "custom-checklists"), { recursive: true });
@@ -156,6 +161,8 @@ test("prepare-review CLI wires env vars, computes three-dot diff, embeds additiv
       promptOutput,
       "--diff-summary-output",
       diffSummaryOutput,
+      "--review-baseline-output",
+      reviewBaselineOutput,
       "--comment-memory-dir",
       commentMemoryDir,
     ],
@@ -200,6 +207,17 @@ test("prepare-review CLI wires env vars, computes three-dot diff, embeds additiv
   );
   assert.match(diffSummary, /change\.txt/u);
   assert.doesNotMatch(diffSummary, /main-only\.txt/u);
+  assert.deepEqual(JSON.parse(await readFile(reviewBaselineOutput, "utf8")), {
+    baseSha,
+    mergeBaseSha,
+    headSha,
+    comparison: `${mergeBaseSha}..${headSha}`,
+    forceFull: false,
+    incremental: {
+      status: "fallback-full",
+      reason: "missing or invalid prior merge_base_sha or reviewed_head_sha",
+    },
+  });
 
   assert.deepEqual((await readdir(stagingChecklistsDir)).sort(), [
     "domain.md",
@@ -255,6 +273,8 @@ test("prepare-review CLI wires env vars, computes three-dot diff, embeds additiv
       promptOutput,
       "--diff-summary-output",
       diffSummaryOutput,
+      "--review-baseline-output",
+      reviewBaselineOutput,
       "--comment-memory-dir",
       commentMemoryDir,
     ],
@@ -313,6 +333,8 @@ test("prepare-review CLI wires env vars, computes three-dot diff, embeds additiv
         promptOutput,
         "--diff-summary-output",
         diffSummaryOutput,
+        "--review-baseline-output",
+        reviewBaselineOutput,
         "--comment-memory-dir",
         commentMemoryDir,
       ],
@@ -350,6 +372,7 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
   const home = path.join(root, "home");
   const prompt = path.join(root, "staging", "repository-review-prompt.md");
   const diff = path.join(root, "staging", "diff-summary.txt");
+  const baselineOutput = path.join(root, "staging", "review-baseline.json");
   const commentMemoryDir = path.join(root, "staging", "comment-memory");
   const staging = path.join(root, "staging", "checklists");
   await mkdir(home, { recursive: true });
@@ -382,13 +405,14 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
   await git(consumer, "checkout", "--quiet", base);
 
   const stateBody = [
-    "# AI Review State",
+    "---",
+    `base_sha: "${base}"`,
+    `merge_base_sha: "${base}"`,
+    `reviewed_head_sha: "${head}"`,
+    'prior_review_id: "none"',
+    "---",
     "",
-    "## Baseline",
-    `- \`base_sha\`: \`${base}\``,
-    `- \`merge_base_sha\`: \`${base}\``,
-    `- \`reviewed_head_sha\`: \`${head}\``,
-    "- `prior_review_id`: `none`",
+    "# AI Review State",
     "",
   ].join("\n");
   await writeFile(statePath, stateBody);
@@ -426,6 +450,8 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
     prompt,
     "--diff-summary-output",
     diff,
+    "--review-baseline-output",
+    baselineOutput,
     "--comment-memory-dir",
     commentMemoryDir,
   ];
@@ -459,7 +485,10 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
   );
   assert.match(verified.stdout, /Verified 1 comment-memory origin/u);
   const verifiedBaselineOutput = await readFile(verifierOutput, "utf8");
-  assert.equal(verifiedBaselineOutput, `prior-baseline=${base}:${head}\n`);
+  assert.equal(
+    verifiedBaselineOutput,
+    `prior-baseline=${JSON.stringify({ status: "valid", mergeBaseSha: base, reviewedHeadSha: head })}\n`,
+  );
   assert.deepEqual(await readdir(commentMemoryDir), ["ai-review-state.md"]);
   assert.equal(await readFile(statePath, "utf8"), stateBody);
   const { stdout } = await execute(
@@ -475,10 +504,18 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
   assert.match(await readFile(prompt, "utf8"), /force-full: true/u);
   const forcedDiff = await readFile(diff, "utf8");
   assert.match(forcedDiff, /change\.txt/u);
-  assert.match(
-    forcedDiff,
-    /^Incremental Status: fallback-full \(explicit full review\)$/mu,
-  );
+  assert.doesNotMatch(forcedDiff, /Incremental Comparison:/u);
+  assert.deepEqual(JSON.parse(await readFile(baselineOutput, "utf8")), {
+    baseSha: base,
+    mergeBaseSha: base,
+    headSha: head,
+    comparison: `${base}..${head}`,
+    forceFull: true,
+    incremental: {
+      status: "fallback-full",
+      reason: "explicit full review",
+    },
+  });
   assert.equal(await readFile(statePath, "utf8"), stateBody);
 
   const requestsBeforePreparation = commentRequests;
@@ -494,9 +531,23 @@ test("prepare-review CLI forwards explicit App bot and forced full mode while pr
   });
   assert.equal(commentRequests, requestsBeforePreparation);
   assert.equal(await readFile(prompt, "utf8"), "App base criteria.\n");
-  const incrementalDiff = await readFile(diff, "utf8");
-  assert.match(incrementalDiff, /^Incremental Status: eligible$/mu);
-  assert.match(incrementalDiff, /^Incremental Delta Empty: true$/mu);
+  const headTree = await git(consumer, "rev-parse", `${head}^{tree}`);
+  assert.deepEqual(JSON.parse(await readFile(baselineOutput, "utf8")), {
+    baseSha: base,
+    mergeBaseSha: base,
+    headSha: head,
+    comparison: `${base}..${head}`,
+    forceFull: false,
+    incremental: {
+      status: "eligible",
+      priorMergeBaseSha: base,
+      priorReviewedHeadSha: head,
+      baseTree: headTree,
+      comparison: `${headTree}..${head}`,
+      deltaEmpty: true,
+      sameFileUpstreamOverlaps: [],
+    },
+  });
   await execute(process.execPath, args, {
     env: {
       ...env,
@@ -566,6 +617,11 @@ test("prepare-review CLI fails closed before staging or workspace cleanup on spo
     "repository-review-prompt.md",
   );
   const diffSummaryOutput = path.join(root, "staging", "diff-summary.txt");
+  const reviewBaselineOutput = path.join(
+    root,
+    "staging",
+    "review-baseline.json",
+  );
   const commentMemoryDir = path.join(root, "staging", "comment-memory");
 
   await mkdir(path.join(source, ".github", "agents"), { recursive: true });
@@ -625,6 +681,8 @@ test("prepare-review CLI fails closed before staging or workspace cleanup on spo
     promptOutput,
     "--diff-summary-output",
     diffSummaryOutput,
+    "--review-baseline-output",
+    reviewBaselineOutput,
     "--comment-memory-dir",
     commentMemoryDir,
   ];

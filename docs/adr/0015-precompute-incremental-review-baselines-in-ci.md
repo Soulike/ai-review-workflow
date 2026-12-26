@@ -8,16 +8,20 @@ amend can also change the history without invalidating prior review work.
 Comparing the old and new heads directly would include unrelated upstream
 changes even when the old head is still an ancestor.
 
-Record the prior three-dot merge base (`M1`, stored as `merge_base_sha`) with
-the prior reviewed head (`H1`). Before removing Git credentials, preparation
-may fetch an unavailable `H1` from `origin`. When the current three-dot merge
-base (`M2`) equals `M1`, use the tree of `H1` directly. When `M2` advances from
-`M1`, use `git merge-tree` with explicit base `M1` to transplant `H1` onto
-`M2`. In both cases the comparison `T..head` uses a local tree `T` to isolate
-new PR edits from upstream changes. Legacy snapshots without `M1`, unavailable
-objects, incompatible merge bases, and conflicts fall back to a full three-dot
-review instead of failing preparation. A completed review records the current
-merge base for the next round.
+Record the prior three-dot merge base (`M1`, stored as `merge_base_sha`) and
+the prior reviewed head (`H1`) in YAML frontmatter at the top of
+`ai-review-state.md`, parsed with strict YAML rules rather than Markdown text
+matching. Before removing Git credentials, preparation may fetch an unavailable
+`H1` from `origin`. When the current three-dot merge base (`M2`) equals `M1`,
+use the tree of `H1` directly. When `M2` advances from `M1`, use
+`git merge-tree` with explicit base `M1` to transplant `H1` onto `M2`. In both
+cases the comparison `T..head` uses a local tree `T` to isolate new PR edits
+from upstream changes, and preparation emits the structured baseline (including
+same-file overlap paths as a JSON array) to `/tmp/gh-aw/review-baseline.json`
+alongside readable diff stats in `/tmp/gh-aw/diff-summary.txt`. Legacy snapshots
+without frontmatter or `M1`, unavailable objects, incompatible merge bases, and
+conflicts fall back to a full three-dot review instead of failing preparation.
+A completed review writes the current frontmatter baseline for the next round.
 
 Git can invoke external merge drivers or normalization filters selected by
 attributes. For an advanced merge base, preparation requires the effective

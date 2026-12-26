@@ -1,6 +1,8 @@
 import { lstat, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { Octokit } from "@octokit/rest";
+import { VFile } from "vfile";
+import { matter } from "vfile-matter";
 
 export const DEFAULT_GITHUB_API_URL = "https://api.github.com";
 export const DEFAULT_COMMENT_MEMORY_DIR = "/tmp/gh-aw/comment-memory";
@@ -15,9 +17,10 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/u;
 
 export type VerifiedPriorBaseline =
-  | "missing"
-  | "invalid"
+  | { readonly status: "missing" }
+  | { readonly status: "invalid" }
   | {
+      readonly status: "valid";
       readonly mergeBaseSha: string;
       readonly reviewedHeadSha: string;
     };
@@ -38,57 +41,83 @@ export type CommentMemoryVerificationResult = {
 };
 
 function validateBaselineShas(
-  mergeBaseSha: string | undefined,
-  reviewedHeadSha: string | undefined,
+  mergeBaseSha: unknown,
+  reviewedHeadSha: unknown,
 ): VerifiedPriorBaseline {
-  return mergeBaseSha !== undefined &&
+  return typeof mergeBaseSha === "string" &&
     FULL_SHA_PATTERN.test(mergeBaseSha) &&
-    reviewedHeadSha !== undefined &&
+    typeof reviewedHeadSha === "string" &&
     FULL_SHA_PATTERN.test(reviewedHeadSha)
-    ? { mergeBaseSha, reviewedHeadSha }
-    : "invalid";
+    ? { status: "valid", mergeBaseSha, reviewedHeadSha }
+    : { status: "invalid" };
 }
 
 export function encodeVerifiedPriorBaseline(
   baseline: VerifiedPriorBaseline,
 ): string {
-  return typeof baseline === "string"
-    ? baseline
-    : `${baseline.mergeBaseSha}:${baseline.reviewedHeadSha}`;
+  return JSON.stringify(baseline);
 }
 
 export function decodeVerifiedPriorBaseline(
   output: string,
 ): VerifiedPriorBaseline {
-  if (output === "missing" || output === "invalid") {
-    return output;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return { status: "invalid" };
   }
-  const [mergeBaseSha, reviewedHeadSha, extra] = output.split(":");
-  return extra === undefined
-    ? validateBaselineShas(mergeBaseSha, reviewedHeadSha)
-    : "invalid";
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { status: "invalid" };
+  }
+  const fields = new Map(Object.entries(parsed));
+  const status = fields.get("status");
+  if (status === "missing" && fields.size === 1) {
+    return { status: "missing" };
+  }
+  if (status === "invalid" && fields.size === 1) {
+    return { status: "invalid" };
+  }
+  if (status === "valid" && fields.size === 3) {
+    return validateBaselineShas(
+      fields.get("mergeBaseSha"),
+      fields.get("reviewedHeadSha"),
+    );
+  }
+  return { status: "invalid" };
 }
 
 function readPriorBaseline(stateContent: string): VerifiedPriorBaseline {
-  const [baseline, duplicate] = stateContent
-    .split(/(?=^#{1,6}[ \t])/mu)
-    .filter((section) => /^## Baseline[ \t]*\n/u.test(section));
-  if (baseline === undefined || duplicate !== undefined) {
-    return "invalid";
+  const cleaned = stateContent.startsWith("\uFEFF")
+    ? stateContent.slice(1)
+    : stateContent;
+  const file = new VFile(cleaned);
+  try {
+    // Failsafe schema keeps unquoted digit-only or scientific-notation SHAs as exact strings.
+    matter(file, {
+      strip: true,
+      yaml: {
+        uniqueKeys: true,
+        mapAsMap: true,
+        maxAliasCount: 0,
+        schema: "failsafe",
+      },
+    });
+  } catch {
+    return { status: "invalid" };
   }
-  const fields = new Map<string, string>();
-  for (const match of baseline.matchAll(
-    /^-[ \t]+(`?)(merge_base_sha|reviewed_head_sha)\1:[ \t]*([^\n]*)$/gmu,
-  )) {
-    const [, , field, value] = match;
-    if (field === undefined || value === undefined || fields.has(field)) {
-      return "invalid";
+  const rawMatter: unknown = file.data.matter;
+  if (!(rawMatter instanceof Map) || rawMatter.size === 0) {
+    return { status: "invalid" };
+  }
+  for (const key of rawMatter.keys()) {
+    if (typeof key !== "string") {
+      return { status: "invalid" };
     }
-    fields.set(field, value.trim().replace(/^`([^`]*)`$/u, "$1"));
   }
   return validateBaselineShas(
-    fields.get("merge_base_sha"),
-    fields.get("reviewed_head_sha"),
+    rawMatter.get("merge_base_sha"),
+    rawMatter.get("reviewed_head_sha"),
   );
 }
 
@@ -239,7 +268,7 @@ async function verifyMaterializedStateFile(
     stateStats = await lstat(stateFilePath);
   } catch (error) {
     if (isEnoent(error)) {
-      return "missing";
+      return { status: "missing" };
     }
     throw error;
   }
@@ -374,6 +403,6 @@ export async function verifyAndCleanCommentMemory(
   return {
     scannedComments,
     removedUnrelatedFiles,
-    priorBaseline: priorBaseline ?? "missing",
+    priorBaseline: priorBaseline ?? { status: "missing" },
   };
 }
