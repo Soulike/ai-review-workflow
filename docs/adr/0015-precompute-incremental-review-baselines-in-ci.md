@@ -22,9 +22,10 @@ A clean transplant validates the comparison, not the prior review or its
 assumptions. The **reviewer** still verifies the published bot review and
 evaluates cross-round obligations. Preparation reports the paths changed
 both upstream (`M1..M2`) and in the current PR contribution (`M2..head`) so
-the reviewer can inspect relevant upstream interactions without treating
-upstream changes as new PR edits. `T` stays local; public reviews name real
-commits.
+the reviewer can prioritize relevant upstream interactions. An empty overlap
+list does not rule out upstream changes to contracts or dependencies used by the
+PR. Inspect their effect on the PR without treating unrelated upstream changes
+as new PR edits. `T` stays local; public reviews name real commits.
 
 Governance, the **repository review prompt**, and **review checklists** are
 still read from the exact event `base`. Changes there no longer force a full

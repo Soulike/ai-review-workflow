@@ -109,9 +109,12 @@ watermark, if any. Use **Full review** if validation or provenance fails.
 For an **Incremental review**, use `Incremental Comparison` (`<T>..<head>`)
 for code deltas, with `Incremental Base Tree` as `<T>`. The
 `Incremental Delta Empty` field describes only that diff; an empty diff can
-occur even when `head` changed. Use `Same-File Upstream Overlaps` to identify
-relevant upstream context in `Prior Merge Base SHA..Merge Base SHA`. Apply the
-Skill's scope rules to that context before choosing a code-free review.
+occur even when `head` changed. When the merge base advanced, check how
+upstream changes in `Prior Merge Base SHA..Merge Base SHA` affect the current
+PR contribution before choosing a code-free review. Use `Same-File Upstream
+Overlaps` as a starting point; even when it is `none`, check for changes to
+contracts or dependencies the PR relies on. Include affected PR areas in the
+review scope, not unrelated upstream changes.
 
 ### Snapshot format, budget, and `pending` backfill
 

@@ -285,7 +285,7 @@ Pass optional `with` inputs defined in [`.github/workflows/ai-review.yml`](../.g
     ([ADR 0015](adr/0015-precompute-incremental-review-baselines-in-ci.md)).
     Target advancement, clean merges and rebases, and same-base amendments
     can remain **incremental reviews**. The reviewer evaluates new PR edits,
-    relevant upstream overlaps, PR-level updates, open blockers, and active
+    relevant upstream interactions, PR-level updates, open blockers, and active
     cross-round obligations under `workflow-review-pull-request`. Failed,
     cancelled, or incomplete runs never overwrite **review memory**. If
     publication persists memory but fails to submit the PR review, the next
