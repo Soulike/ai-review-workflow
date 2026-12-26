@@ -103,6 +103,22 @@ function fullReviewFallback(reason: string): string {
   return `\nIncremental Status: fallback-full (${reason})\n`;
 }
 
+async function mergeTreeSafetyError(git: Git): Promise<string | null> {
+  try {
+    await git(
+      "config",
+      "--name-only",
+      "--get-regexp",
+      String.raw`^merge\..*\.driver$`,
+    );
+    return "custom Git merge drivers configured";
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === 1
+      ? null
+      : "could not verify Git merge driver configuration";
+  }
+}
+
 async function sameFileUpstreamOverlaps(
   git: Git,
   priorMergeBase: string,
@@ -173,21 +189,34 @@ async function summarizeIncrementalBaseline(
       "prior merge base is not an ancestor of the current merge base",
     );
   }
+  const mergeBaseAdvanced = prior.mergeBaseSha !== mergeBaseSha;
+  if (mergeBaseAdvanced) {
+    const safetyError = await mergeTreeSafetyError(git);
+    if (safetyError !== null) {
+      return fullReviewFallback(safetyError);
+    }
+  }
   let baseTree: string;
   try {
     baseTree = (
-      await git(
-        "merge-tree",
-        "--write-tree",
-        "--no-messages",
-        `--merge-base=${prior.mergeBaseSha}`,
-        prior.reviewedHeadSha,
-        mergeBaseSha,
-      )
+      mergeBaseAdvanced
+        ? await git(
+            "-c",
+            "merge.renormalize=false",
+            "merge-tree",
+            "--write-tree",
+            "--no-messages",
+            `--merge-base=${prior.mergeBaseSha}`,
+            prior.reviewedHeadSha,
+            mergeBaseSha,
+          )
+        : await git("rev-parse", `${prior.reviewedHeadSha}^{tree}`)
     ).trim();
   } catch {
     return fullReviewFallback(
-      "prior reviewed tree could not be transplanted cleanly",
+      mergeBaseAdvanced
+        ? "prior reviewed tree could not be transplanted cleanly"
+        : "prior reviewed tree unavailable",
     );
   }
   if (!FULL_SHA_PATTERN.test(baseTree)) {
@@ -196,15 +225,14 @@ async function summarizeIncrementalBaseline(
   try {
     const headTree = (await git("rev-parse", `${headSha}^{tree}`)).trim();
     const stat = await diffStat(git, baseTree, headSha);
-    const overlaps =
-      prior.mergeBaseSha !== mergeBaseSha
-        ? await sameFileUpstreamOverlaps(
-            git,
-            prior.mergeBaseSha,
-            mergeBaseSha,
-            headSha,
-          )
-        : null;
+    const overlaps = mergeBaseAdvanced
+      ? await sameFileUpstreamOverlaps(
+          git,
+          prior.mergeBaseSha,
+          mergeBaseSha,
+          headSha,
+        )
+      : null;
     return [
       "",
       "Incremental Status: eligible",

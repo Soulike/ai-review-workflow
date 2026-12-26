@@ -10,13 +10,20 @@ changes even when the old head is still an ancestor.
 
 Record the prior three-dot merge base (`M1`, stored as `merge_base_sha`) with
 the prior reviewed head (`H1`). Before removing Git credentials, preparation
-may fetch an unavailable `H1` from `origin`. If `M1` is an ancestor of or
-equal to the current three-dot merge base (`M2`), use `git merge-tree` with
-explicit base `M1` to transplant `H1` onto `M2`. The result is a local tree
-`T`; `T..head` isolates the new edits from the upstream changes. Legacy
-snapshots without `M1`, unavailable objects, incompatible merge bases, and
-conflicts fall back to a full three-dot review instead of failing preparation.
-A completed review records the current merge base for the next round.
+may fetch an unavailable `H1` from `origin`. When the current three-dot merge
+base (`M2`) equals `M1`, use the tree of `H1` directly. When `M2` advances from
+`M1`, use `git merge-tree` with explicit base `M1` to transplant `H1` onto
+`M2`. In both cases the comparison `T..head` uses a local tree `T` to isolate
+new PR edits from upstream changes. Legacy snapshots without `M1`, unavailable
+objects, incompatible merge bases, and conflicts fall back to a full three-dot
+review instead of failing preparation. A completed review records the current
+merge base for the next round.
+
+Git can invoke external merge drivers or normalization filters selected by
+attributes. For an advanced merge base, preparation requires the effective
+Git configuration to have no custom merge drivers and disables merge
+renormalization. If the configuration check fails, use a full review rather
+than executing a transplant.
 
 A clean transplant validates the comparison, not the prior review or its
 assumptions. The **reviewer** still verifies the published bot review and
