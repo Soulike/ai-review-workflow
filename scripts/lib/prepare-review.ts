@@ -14,6 +14,7 @@ import {
 import {
   verifyAndCleanCommentMemory,
   type CommentMemoryVerificationResult,
+  type VerifiedPriorBaseline,
 } from "./comment-memory.ts";
 import {
   loadReviewSettings,
@@ -25,6 +26,7 @@ import type { ReviewTarget } from "./review-target.ts";
 const executeFile = promisify(execFile);
 const DIFF_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/u;
+type Git = (...args: string[]) => Promise<string>;
 const DEFAULT_REPOSITORY_REVIEW_PROMPT =
   "No additional repository review criteria.\n";
 const FORCED_FULL_REVIEW_SECTION = [
@@ -49,33 +51,238 @@ export type PrepareReviewOptions = {
   readonly trustedBotLogin?: string;
   readonly forceFull?: boolean;
   readonly skipCommentMemory?: boolean;
+  readonly verifiedPriorBaseline?: VerifiedPriorBaseline;
+};
+
+export const DEFAULT_REVIEW_BASELINE_OUTPUT = "/tmp/gh-aw/review-baseline.json";
+
+export type PreparedIncrementalBaseline =
+  | {
+      readonly status: "eligible";
+      readonly priorMergeBaseSha: string;
+      readonly priorReviewedHeadSha: string;
+      readonly baseTree: string;
+      readonly comparison: string;
+      readonly deltaEmpty: boolean;
+      readonly sameFileUpstreamOverlaps: readonly string[];
+    }
+  | {
+      readonly status: "fallback-full";
+      readonly reason: string;
+    };
+
+export type ReviewBaseline = {
+  readonly baseSha: string;
+  readonly mergeBaseSha: string;
+  readonly headSha: string;
+  readonly comparison: string;
+  readonly forceFull: boolean;
+  readonly incremental: PreparedIncrementalBaseline | null;
 };
 
 export type PreparedReview = ReviewSettings & {
   readonly mergeBaseSha: string;
+  readonly reviewBaseline: ReviewBaseline;
   readonly diffSummary: string;
   readonly forceFull: boolean;
   readonly repositoryReviewPrompt: string;
-  readonly commentMemory: CommentMemoryVerificationResult;
+  readonly commentMemory: Omit<
+    CommentMemoryVerificationResult,
+    "priorBaseline"
+  >;
   readonly consumerChecklists: StagedConsumerChecklistsResult | null;
   readonly guardrails: PreparedAgentGuardrails | null;
 };
 
+type IncrementalComputation = {
+  readonly baseline: PreparedIncrementalBaseline;
+  readonly diffStat: string | null;
+};
+
 function formatDiffSummary(
-  target: ReviewTarget,
-  mergeBaseSha: string,
+  baseline: ReviewBaseline,
   rawDiffStat: string,
+  incrementalDiffStat: string | null,
 ): string {
-  const trimmed = rawDiffStat.trim();
-  return [
-    `Base SHA: ${target.baseSha}`,
-    `Merge Base SHA: ${mergeBaseSha}`,
-    `Head SHA: ${target.expectedHeadSha}`,
-    `Comparison: ${mergeBaseSha}..${target.expectedHeadSha}`,
+  const lines = [
+    `Base SHA: ${baseline.baseSha}`,
+    `Merge Base SHA: ${baseline.mergeBaseSha}`,
+    `Head SHA: ${baseline.headSha}`,
+    `Comparison: ${baseline.comparison}`,
     "",
-    trimmed.length > 0 ? trimmed : "(no file changes)",
+    rawDiffStat.trim() || "(no file changes)",
     "",
-  ].join("\n");
+  ];
+  if (
+    baseline.incremental?.status === "eligible" &&
+    incrementalDiffStat !== null
+  ) {
+    lines.push(
+      `Incremental Comparison: ${baseline.incremental.comparison}`,
+      "",
+      incrementalDiffStat.trim() || "(no file changes)",
+      "",
+    );
+  }
+  return lines.join("\n");
+}
+
+function diffStat(git: Git, before: string, after: string): Promise<string> {
+  return git(
+    "-c",
+    "core.quotepath=false",
+    "diff",
+    "--stat=120",
+    "--summary",
+    before,
+    after,
+  );
+}
+
+async function hasCommit(git: Git, sha: string): Promise<boolean> {
+  return (await git("cat-file", "-t", sha).catch(() => "")).trim() === "commit";
+}
+
+function fullReviewFallback(reason: string): IncrementalComputation {
+  return { baseline: { status: "fallback-full", reason }, diffStat: null };
+}
+
+async function mergeTreeSafetyError(git: Git): Promise<string | null> {
+  try {
+    await git(
+      "config",
+      "--name-only",
+      "--get-regexp",
+      String.raw`^merge\..*\.driver$`,
+    );
+    return "custom Git merge drivers configured";
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === 1
+      ? null
+      : "could not verify Git merge driver configuration";
+  }
+}
+
+async function sameFileUpstreamOverlaps(
+  git: Git,
+  priorMergeBase: string,
+  mergeBase: string,
+  head: string,
+): Promise<readonly string[]> {
+  const upstreamPaths = await git(
+    "diff",
+    "--name-only",
+    "-z",
+    priorMergeBase,
+    mergeBase,
+  );
+  const prPaths = new Set(
+    (await git("diff", "--name-only", "-z", mergeBase, head)).split("\0"),
+  );
+  return upstreamPaths
+    .split("\0")
+    .filter((file) => file !== "" && prPaths.has(file))
+    .sort();
+}
+
+async function computeIncrementalBaseline(
+  git: Git,
+  fetchReviewedHead: (sha: string) => Promise<void>,
+  prior: VerifiedPriorBaseline,
+  mergeBaseSha: string,
+  headSha: string,
+  forceFull: boolean,
+): Promise<IncrementalComputation> {
+  if (forceFull) {
+    return fullReviewFallback("explicit full review");
+  }
+  if (prior.status === "missing") {
+    return fullReviewFallback("no prior review memory");
+  }
+  if (prior.status === "invalid") {
+    return fullReviewFallback(
+      "missing or invalid prior merge_base_sha or reviewed_head_sha",
+    );
+  }
+  if (!(await hasCommit(git, prior.reviewedHeadSha))) {
+    try {
+      await fetchReviewedHead(prior.reviewedHeadSha);
+    } catch {
+      return fullReviewFallback("prior reviewed head unavailable");
+    }
+    if (!(await hasCommit(git, prior.reviewedHeadSha))) {
+      return fullReviewFallback("prior reviewed head unavailable");
+    }
+  }
+  if (!(await hasCommit(git, prior.mergeBaseSha))) {
+    return fullReviewFallback("prior merge base unavailable");
+  }
+  try {
+    await git("merge-base", "--is-ancestor", prior.mergeBaseSha, mergeBaseSha);
+  } catch {
+    return fullReviewFallback(
+      "prior merge base is not an ancestor of the current merge base",
+    );
+  }
+  const mergeBaseAdvanced = prior.mergeBaseSha !== mergeBaseSha;
+  if (mergeBaseAdvanced) {
+    const safetyError = await mergeTreeSafetyError(git);
+    if (safetyError !== null) {
+      return fullReviewFallback(safetyError);
+    }
+  }
+  let baseTree: string;
+  try {
+    baseTree = (
+      mergeBaseAdvanced
+        ? await git(
+            "-c",
+            "merge.renormalize=false",
+            "merge-tree",
+            "--write-tree",
+            "--no-messages",
+            `--merge-base=${prior.mergeBaseSha}`,
+            prior.reviewedHeadSha,
+            mergeBaseSha,
+          )
+        : await git("rev-parse", `${prior.reviewedHeadSha}^{tree}`)
+    ).trim();
+  } catch {
+    return fullReviewFallback(
+      mergeBaseAdvanced
+        ? "prior reviewed tree could not be transplanted cleanly"
+        : "prior reviewed tree unavailable",
+    );
+  }
+  if (!FULL_SHA_PATTERN.test(baseTree)) {
+    return fullReviewFallback("invalid incremental base tree");
+  }
+  try {
+    const headTree = (await git("rev-parse", `${headSha}^{tree}`)).trim();
+    const stat = await diffStat(git, baseTree, headSha);
+    const overlaps = mergeBaseAdvanced
+      ? await sameFileUpstreamOverlaps(
+          git,
+          prior.mergeBaseSha,
+          mergeBaseSha,
+          headSha,
+        )
+      : [];
+    return {
+      baseline: {
+        status: "eligible",
+        priorMergeBaseSha: prior.mergeBaseSha,
+        priorReviewedHeadSha: prior.reviewedHeadSha,
+        baseTree,
+        comparison: `${baseTree}..${headSha}`,
+        deltaEmpty: baseTree === headTree,
+        sameFileUpstreamOverlaps: overlaps,
+      },
+      diffStat: stat,
+    };
+  } catch {
+    return fullReviewFallback("incremental diff unavailable");
+  }
 }
 
 function renderRepositoryReviewPrompt(
@@ -106,7 +313,7 @@ function renderRepositoryReviewPrompt(
 }
 
 async function resolveMergeBase(
-  git: (...args: string[]) => Promise<string>,
+  git: Git,
   baseSha: string,
   headSha: string,
 ): Promise<string> {
@@ -145,26 +352,32 @@ export async function prepareReview(
   if ((await git("rev-parse", "HEAD")).trim() !== target.baseSha) {
     throw new Error("Consumer checkout is not the exact event base.");
   }
-  const header = Buffer.from(`x-access-token:${token}`).toString("base64");
-  await executeFile(
-    "git",
-    [
-      "-C",
-      repositoryRoot,
-      "fetch",
-      "--no-tags",
-      "origin",
-      `refs/pull/${target.prNumber}/head`,
-    ],
-    {
-      env: {
-        ...process.env,
-        GIT_CONFIG_COUNT: "1",
-        GIT_CONFIG_KEY_0: "http.extraheader",
-        GIT_CONFIG_VALUE_0: `Authorization: Basic ${header}`,
+  const fetchFromOrigin = async (ref: string, ...flags: string[]) => {
+    const header = Buffer.from(`x-access-token:${token}`).toString("base64");
+    await executeFile(
+      "git",
+      [
+        "-C",
+        repositoryRoot,
+        "fetch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        ...flags,
+        "origin",
+        ref,
+      ],
+      {
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "http.extraheader",
+          GIT_CONFIG_VALUE_0: `Authorization: Basic ${header}`,
+        },
       },
-    },
-  );
+    );
+  };
+  await fetchFromOrigin(`refs/pull/${target.prNumber}/head`);
   if (
     (await git("rev-parse", "FETCH_HEAD")).trim() !== target.expectedHeadSha
   ) {
@@ -189,7 +402,7 @@ export async function prepareReview(
   }
   const verifiedCommentMemory =
     options?.skipCommentMemory === true
-      ? { scannedComments: 0, removedUnrelatedFiles: [] }
+      ? null
       : await verifyAndCleanCommentMemory({
           repository: commentMemory.repository,
           prNumber: target.prNumber,
@@ -202,15 +415,29 @@ export async function prepareReview(
             ? { commentMemoryDir: commentMemory.commentMemoryDir }
             : {}),
         });
-  const rawDiffStat = await git(
-    "-c",
-    "core.quotepath=false",
-    "diff",
-    "--stat=120",
-    "--summary",
+  const rawDiffStat = await diffStat(git, mergeBaseSha, target.expectedHeadSha);
+  const forceFull = options?.forceFull ?? false;
+  const priorBaseline =
+    verifiedCommentMemory?.priorBaseline ?? options?.verifiedPriorBaseline;
+  const incrementalComputation =
+    priorBaseline === undefined
+      ? null
+      : await computeIncrementalBaseline(
+          git,
+          (sha) => fetchFromOrigin(sha, "--no-write-fetch-head"),
+          priorBaseline,
+          mergeBaseSha,
+          target.expectedHeadSha,
+          forceFull,
+        );
+  const reviewBaseline: ReviewBaseline = {
+    baseSha: target.baseSha,
     mergeBaseSha,
-    target.expectedHeadSha,
-  );
+    headSha: target.expectedHeadSha,
+    comparison: `${mergeBaseSha}..${target.expectedHeadSha}`,
+    forceFull,
+    incremental: incrementalComputation?.baseline ?? null,
+  };
 
   // Validate workspace containment once before mutating checklist staging or hooks.
   const guardrailsPlan =
@@ -228,18 +455,25 @@ export async function prepareReview(
   const guardrails =
     guardrailsPlan !== null ? await applyAgentGuardrails(guardrailsPlan) : null;
 
-  const forceFull = options?.forceFull ?? false;
   return {
     ...settings,
     mergeBaseSha,
-    diffSummary: formatDiffSummary(target, mergeBaseSha, rawDiffStat),
+    reviewBaseline,
+    diffSummary: formatDiffSummary(
+      reviewBaseline,
+      rawDiffStat,
+      incrementalComputation?.diffStat ?? null,
+    ),
     forceFull,
     repositoryReviewPrompt: renderRepositoryReviewPrompt(
       settings.reviewPrompt?.content ?? null,
       consumerChecklists?.indexSection ?? null,
       forceFull,
     ),
-    commentMemory: verifiedCommentMemory,
+    commentMemory: {
+      scannedComments: verifiedCommentMemory?.scannedComments ?? 0,
+      removedUnrelatedFiles: verifiedCommentMemory?.removedUnrelatedFiles ?? [],
+    },
     consumerChecklists,
     guardrails,
   };

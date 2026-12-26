@@ -280,19 +280,16 @@ Pass optional `with` inputs defined in [`.github/workflows/ai-review.yml`](../.g
   carried over from earlier rounds until verified resolved, reclassified, or
   withdrawn on current `head`).
   - **Automatic Full vs. Incremental reviews:** A run falls back to a **Full**
-    `merge-base..head` review whenever no valid prior `ai-review-state`
-    baseline exists, the event `base` SHA changed, branch history was
-    rewritten (`reviewed_head_sha` is not an ancestor of `head` or is
-    unavailable in Git), or `workflow-review-pull-request` requires a
-    full-review reset. Otherwise, follow-up pushes and same-head reruns run as
-    **incremental reviews** under `workflow-review-pull-request`, evaluating new
-    deltas, PR-level updates since the prior review, open blockers, and any
-    active cross-round obligations with active-scope **review checklist**
-    selection (or an incremental fast path when eligible). Failed, cancelled,
-    or incomplete runs never overwrite **review memory**, and if a partial
-    publication failure persists memory before PR review submission fails, the
-    next run detects the missing published review and recovers via a full
-    review.
+    `merge-base..head` review if the prior review cannot be verified or if
+    its baseline cannot be cleanly carried forward to the current merge base
+    ([ADR 0015](adr/0015-precompute-incremental-review-baselines-in-ci.md)).
+    Target advancement, clean merges and rebases, and same-base amendments
+    can remain **incremental reviews**. The reviewer evaluates new PR edits,
+    relevant upstream interactions, PR-level updates, open blockers, and active
+    cross-round obligations under `workflow-review-pull-request`. Failed,
+    cancelled, or incomplete runs never overwrite **review memory**. If
+    publication persists memory but fails to submit the PR review, the next
+    run detects missing review provenance and recovers with a full review.
 - **`checklists-path` (additive custom checklists):** Built-in **review
   checklists** are encapsulated inside `knowledge-base`'s
   `workflow-review-pull-request` Skill and cannot be overridden or disabled by

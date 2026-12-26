@@ -74,6 +74,7 @@ pre-agent-steps:
         const { main } = require(path.join(actionsDir, 'setup_comment_memory_files.cjs'));
         await main();
   - name: Verify comment-memory origin
+    id: comment-memory-origin
     env:
       GITHUB_TOKEN: ${{ steps.github-mcp-app-token.outputs.token }}
       AI_REVIEW_REPOSITORY: ${{ inputs.repo }}
@@ -94,6 +95,7 @@ pre-agent-steps:
       AI_REVIEW_PR_NUMBER: ${{ inputs.pr_number }}
       AI_REVIEW_TRUSTED_BOT_LOGIN: ${{ vars.AI_REVIEW_APP_SLUG }}[bot]
       AI_REVIEW_FORCE_FULL: ${{ inputs.force-full }}
+      AI_REVIEW_VERIFIED_PRIOR_BASELINE: ${{ steps.comment-memory-origin.outputs.prior-baseline }}
     run: node workflow/scripts/prepare-review.ts --repository-root consumer --workspace-root "$GITHUB_WORKSPACE" --skip-comment-memory
   - name: Install latest review plugins
     env:

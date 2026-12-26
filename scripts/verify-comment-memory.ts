@@ -1,5 +1,9 @@
+import { appendFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { verifyAndCleanCommentMemory } from "./lib/comment-memory.ts";
+import {
+  encodeVerifiedPriorBaseline,
+  verifyAndCleanCommentMemory,
+} from "./lib/comment-memory.ts";
 
 const { values } = parseArgs({
   options: {
@@ -23,4 +27,11 @@ const result = await verifyAndCleanCommentMemory({
     ? {}
     : { trustedBotLogin: process.env.AI_REVIEW_TRUSTED_BOT_LOGIN }),
 });
+if (process.env.GITHUB_OUTPUT) {
+  await appendFile(
+    process.env.GITHUB_OUTPUT,
+    `prior-baseline=${encodeVerifiedPriorBaseline(result.priorBaseline)}\n`,
+    "utf8",
+  );
+}
 console.log(`Verified ${result.scannedComments} comment-memory origin(s).`);

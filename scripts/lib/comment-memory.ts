@@ -1,6 +1,8 @@
 import { lstat, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { Octokit } from "@octokit/rest";
+import { VFile } from "vfile";
+import { matter } from "vfile-matter";
 
 export const DEFAULT_GITHUB_API_URL = "https://api.github.com";
 export const DEFAULT_COMMENT_MEMORY_DIR = "/tmp/gh-aw/comment-memory";
@@ -12,6 +14,16 @@ const PROVENANCE_MARKER = "<!-- gh-aw-agentic-workflow:";
 const FENCED_MEMORY_MARKER = "gh-aw-comment-memory:";
 const LEGACY_MEMORY_MARKER = "<gh-aw-comment-memory";
 const REQUEST_TIMEOUT_MS = 30_000;
+const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/u;
+
+export type VerifiedPriorBaseline =
+  | { readonly status: "missing" }
+  | { readonly status: "invalid" }
+  | {
+      readonly status: "valid";
+      readonly mergeBaseSha: string;
+      readonly reviewedHeadSha: string;
+    };
 
 export type CommentMemoryVerificationOptions = {
   readonly repository: string;
@@ -25,7 +37,89 @@ export type CommentMemoryVerificationOptions = {
 export type CommentMemoryVerificationResult = {
   readonly scannedComments: number;
   readonly removedUnrelatedFiles: readonly string[];
+  readonly priorBaseline: VerifiedPriorBaseline;
 };
+
+function validateBaselineShas(
+  mergeBaseSha: unknown,
+  reviewedHeadSha: unknown,
+): VerifiedPriorBaseline {
+  return typeof mergeBaseSha === "string" &&
+    FULL_SHA_PATTERN.test(mergeBaseSha) &&
+    typeof reviewedHeadSha === "string" &&
+    FULL_SHA_PATTERN.test(reviewedHeadSha)
+    ? { status: "valid", mergeBaseSha, reviewedHeadSha }
+    : { status: "invalid" };
+}
+
+export function encodeVerifiedPriorBaseline(
+  baseline: VerifiedPriorBaseline,
+): string {
+  return JSON.stringify(baseline);
+}
+
+export function decodeVerifiedPriorBaseline(
+  output: string,
+): VerifiedPriorBaseline {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return { status: "invalid" };
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { status: "invalid" };
+  }
+  const fields = new Map(Object.entries(parsed));
+  const status = fields.get("status");
+  if (status === "missing" && fields.size === 1) {
+    return { status: "missing" };
+  }
+  if (status === "invalid" && fields.size === 1) {
+    return { status: "invalid" };
+  }
+  if (status === "valid" && fields.size === 3) {
+    return validateBaselineShas(
+      fields.get("mergeBaseSha"),
+      fields.get("reviewedHeadSha"),
+    );
+  }
+  return { status: "invalid" };
+}
+
+function readPriorBaseline(stateContent: string): VerifiedPriorBaseline {
+  const cleaned = stateContent.startsWith("\uFEFF")
+    ? stateContent.slice(1)
+    : stateContent;
+  const file = new VFile(cleaned);
+  try {
+    // Failsafe schema keeps unquoted digit-only or scientific-notation SHAs as exact strings.
+    matter(file, {
+      strip: true,
+      yaml: {
+        uniqueKeys: true,
+        mapAsMap: true,
+        maxAliasCount: 0,
+        schema: "failsafe",
+      },
+    });
+  } catch {
+    return { status: "invalid" };
+  }
+  const rawMatter: unknown = file.data.matter;
+  if (!(rawMatter instanceof Map) || rawMatter.size === 0) {
+    return { status: "invalid" };
+  }
+  for (const key of rawMatter.keys()) {
+    if (typeof key !== "string") {
+      return { status: "invalid" };
+    }
+  }
+  return validateBaselineShas(
+    rawMatter.get("merge_base_sha"),
+    rawMatter.get("reviewed_head_sha"),
+  );
+}
 
 function isEnoent(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
@@ -152,13 +246,13 @@ async function verifyMaterializedStateFile(
   prNumber: number,
   trustedBotLogin: string,
   trustedBotBodies: readonly string[],
-): Promise<boolean> {
+): Promise<VerifiedPriorBaseline | null> {
   let dirStats;
   try {
     dirStats = await lstat(commentMemoryDir);
   } catch (error) {
     if (isEnoent(error)) {
-      return false;
+      return null;
     }
     throw error;
   }
@@ -174,7 +268,7 @@ async function verifyMaterializedStateFile(
     stateStats = await lstat(stateFilePath);
   } catch (error) {
     if (isEnoent(error)) {
-      return true;
+      return { status: "missing" };
     }
     throw error;
   }
@@ -200,7 +294,7 @@ async function verifyMaterializedStateFile(
       `Materialized comment-memory file "${stateFilePath}" does not match any trusted ${trustedBotLogin} gh-aw comment on PR #${prNumber}.`,
     );
   }
-  return true;
+  return readPriorBaseline(trimmedContent);
 }
 
 export async function verifyAndCleanCommentMemory(
@@ -295,15 +389,20 @@ export async function verifyAndCleanCommentMemory(
 
   const commentMemoryDir =
     options.commentMemoryDir ?? DEFAULT_COMMENT_MEMORY_DIR;
-  const memoryDirExists = await verifyMaterializedStateFile(
+  const priorBaseline = await verifyMaterializedStateFile(
     commentMemoryDir,
     options.prNumber,
     trustedBotLogin,
     trustedBotBodies,
   );
-  const removedUnrelatedFiles = memoryDirExists
-    ? await removeUnrelatedMemoryFiles(commentMemoryDir)
-    : [];
+  const removedUnrelatedFiles =
+    priorBaseline !== null
+      ? await removeUnrelatedMemoryFiles(commentMemoryDir)
+      : [];
 
-  return { scannedComments, removedUnrelatedFiles };
+  return {
+    scannedComments,
+    removedUnrelatedFiles,
+    priorBaseline: priorBaseline ?? { status: "missing" },
+  };
 }

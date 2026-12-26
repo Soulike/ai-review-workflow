@@ -48,11 +48,10 @@ cross-round review obligations, verified invariants, and bounded reviewer notes
 without duplicating published comment prose.
 
 **Incremental review**: A follow-up pull-request review that builds on a prior
-completed review whose base revision is unchanged and whose reviewed head is an
-ancestor of the current head, focusing on the new delta, pull-request updates
-since that review, open blocking findings, and any active cross-round review
-obligations rather than re-auditing the entire pull request, unless a full
-review is explicitly requested.
+completed review whose baseline can be reliably carried forward. It focuses on
+the new delta, pull-request updates since that review, open blocking findings,
+and active cross-round review obligations rather than re-auditing the entire
+pull request.
 
 **Review gate**: The required status check on a pull request's reviewed commit
 that reports whether a completed review's **review verdict** satisfies the

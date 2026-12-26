@@ -291,8 +291,13 @@ When changing workflow setup, preserve these implementation constraints:
   comment carries a `gh-aw-comment-memory` marker or if materialized
   `ai-review-state.md` lacks a matching trusted bot comment, removes unrelated
   `*.md` memory files so single-slot (`max: 1`) sync never yields
-  `completed_with_skips`, writes a read-only three-dot `merge-base..head` diff
-  summary to `/tmp/gh-aw/diff-summary.txt`, optionally stages additive consumer
+  `completed_with_skips`, extracts the prior Git baseline from `ai-review-state.md`
+  YAML frontmatter (`vfile-matter`), writes the structured review baseline
+  (including precomputed incremental eligibility and same-file upstream
+  overlaps) to `/tmp/gh-aw/review-baseline.json` alongside readable diff stats
+  in `/tmp/gh-aw/diff-summary.txt`
+  ([ADR 0015](docs/adr/0015-precompute-incremental-review-baselines-in-ci.md)),
+  optionally stages additive consumer
   checklists from `checklists-path` in the exact `consumer` `base` checkout
   into `/tmp/gh-aw/consumer-checklists/` with a compact `consumer:<id>` index
   embedded directly in `/tmp/gh-aw/repository-review-prompt.md` (clearing stale
@@ -301,6 +306,10 @@ When changing workflow setup, preserve these implementation constraints:
   `$HOME/.copilot/hooks/ai-review-guardrails.json` and clears unrelated
   `.github/agents` and `.claude/agents` directories from `$GITHUB_WORKSPACE`
   without modifying the `consumer` checkout.
+
+  The App verifies comment memory in a separate step so origin failures retain
+  their own Check Run diagnostic. It passes only the validated prior Git
+  baseline JSON (or its absence) to preparation, not the raw snapshot.
 
   The preparation CLI accepts `--trusted-bot-login` (or
   `AI_REVIEW_TRUSTED_BOT_LOGIN`), defaulting to `github-actions[bot]`.
@@ -404,8 +413,8 @@ tests for process contracts and cross-module wiring—for example,
 [`scripts/prepare-review-cli.test.ts`](scripts/prepare-review-cli.test.ts)
 cover additive consumer checklist parsing, containment, staging, unconditional
 guardrail hook configuration and workspace cleanup, comment-memory origin
-verification and slot cleanup, three-dot `merge-base..head` diff-summary
-generation, and `base`-only governance isolation, and
+verification and slot cleanup, full and incremental diff summaries across
+real Git histories, and `base`-only governance isolation, and
 [`scripts/subagent-guard-hook-cli.test.ts`](scripts/subagent-guard-hook-cli.test.ts)
 exercises the executable `preToolUse` hook over stdin/stdout. Each test should
 detect a distinct realistic fault. Keep independent expected results and a valid
