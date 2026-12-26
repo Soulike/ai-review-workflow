@@ -650,25 +650,18 @@ JSON
     command.getIn(["env", "AI_REVIEW_DETAILS_URL"]),
     "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}",
   );
-  const stage = step(report.get("steps"), "Classify selected engine failure");
   const outcome = step(
     report.get("steps"),
     "Resolve consumer reporting outcome",
   );
-  assert.ok(isMap(stage) && isMap(outcome));
-  assert.equal(stage.get("run"), "node scripts/engine-stage.ts");
-  assert.equal(stage.getIn(["env", "GH_TOKEN"]), "${{ github.token }}");
-  assert.equal(
-    outcome.getIn(["env", "AI_REVIEW_STAGE_FAILURE"]),
-    "${{ steps.stage.outputs.stage }}",
-  );
+  assert.ok(isMap(outcome));
   assert.equal(
     command.getIn(["env", "AI_REVIEW_MODE"]),
     "${{ steps.outcome.outputs.mode }}",
   );
   const steps = report.get("steps");
   assert.ok(isSeq(steps));
-  assert.ok(steps.items.indexOf(stage) < steps.items.indexOf(outcome));
+  assert.ok(steps.items.indexOf(outcome) < steps.items.indexOf(command));
   const reportEnv = command.get("env");
   assert.ok(isMap(reportEnv));
   assert.equal(

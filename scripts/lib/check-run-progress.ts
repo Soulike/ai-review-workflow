@@ -9,6 +9,16 @@ type WorkflowJob = Awaited<
   ReturnType<Octokit["rest"]["actions"]["listJobsForWorkflowRunAttempt"]>
 >["data"]["jobs"][number];
 
+export type FailedJob = {
+  readonly job: string;
+  readonly steps: readonly string[];
+};
+
+export type FinalProgress = {
+  readonly table: string;
+  readonly failedJobs: readonly FailedJob[];
+};
+
 type ProgressOptions = {
   repository: string;
   runId: string | number;
@@ -149,7 +159,7 @@ export class CheckRunProgress {
     }
   }
 
-  public async finish(): Promise<string | undefined> {
+  public async finish(): Promise<FinalProgress | undefined> {
     const names = await this.jobNames();
     const deadline = performance.now() + this.settleTimeoutMs;
     let jobs: WorkflowJob[] = [];
@@ -164,7 +174,7 @@ export class CheckRunProgress {
         );
         const synchronizer = jobs.find((job) => job.name === names.sync);
         if (synchronizer === undefined || synchronizer.status === "completed") {
-          return this.table(jobs, names, this.now());
+          return this.finalProgress(jobs, names, this.now());
         }
         const remainingAfterLookup = deadline - performance.now();
         await delay(
@@ -176,7 +186,7 @@ export class CheckRunProgress {
       this.warn(
         "Progress synchronizer did not finish before the reporting deadline; publishing the terminal outcome.",
       );
-      return this.table(jobs, names, this.now());
+      return this.finalProgress(jobs, names, this.now());
     } catch (error: unknown) {
       const status = this.httpStatus(error);
       this.warn(
@@ -234,6 +244,49 @@ export class CheckRunProgress {
     });
   }
 
+  private finalProgress(
+    jobs: WorkflowJob[],
+    names: { sync: string; report: string },
+    now: number,
+  ): FinalProgress {
+    return {
+      table: this.table(jobs, names, now),
+      failedJobs: this.failedJobs(jobs, names),
+    };
+  }
+
+  private isExcluded(
+    job: WorkflowJob,
+    names: { sync: string; report: string },
+  ): boolean {
+    return (
+      job.conclusion === "skipped" ||
+      job.name === names.sync ||
+      job.name === names.report
+    );
+  }
+
+  private failedStepNames(job: WorkflowJob): string[] {
+    return (job.steps ?? [])
+      .filter((step) => step.conclusion === "failure")
+      .map((step) => step.name)
+      .filter((name) => name.trim() !== "");
+  }
+
+  private failedJobs(
+    jobs: WorkflowJob[],
+    names: { sync: string; report: string },
+  ): FailedJob[] {
+    return jobs
+      .filter(
+        (job) => !this.isExcluded(job, names) && job.conclusion === "failure",
+      )
+      .map((job) => ({
+        job: job.name,
+        steps: this.failedStepNames(job),
+      }));
+  }
+
   private table(
     jobs: WorkflowJob[],
     names: { sync: string; report: string },
@@ -241,7 +294,7 @@ export class CheckRunProgress {
     limit = MAX_OUTPUT_LENGTH,
   ): string {
     const rows = [
-      "| Job | Status / conclusion | Elapsed | Active step |",
+      "| Job | Status / conclusion | Elapsed | Step |",
       "| --- | --- | --- | --- |",
     ];
     let length = rows.join("\n").length;
@@ -252,20 +305,23 @@ export class CheckRunProgress {
       );
     }
     for (const job of jobs) {
-      if (
-        job.conclusion === "skipped" ||
-        job.name === names.sync ||
-        job.name === names.report
-      ) {
+      if (this.isExcluded(job, names)) {
         continue;
       }
       const label = this.text(job.name);
       const name = job.html_url ? `[${label}](${job.html_url})` : label;
-      const step =
-        job.status === "in_progress"
-          ? job.steps?.find((step) => step.status === "in_progress")?.name
-          : undefined;
-      const row = `| ${name} | ${job.conclusion ?? job.status} | ${this.elapsed(job, now)} | ${step === undefined ? "" : this.text(step)} |`;
+      let stepCell = "";
+      if (job.status === "in_progress") {
+        const activeStep = job.steps?.find(
+          (step) => step.status === "in_progress",
+        )?.name;
+        stepCell = activeStep === undefined ? "" : this.text(activeStep);
+      } else if (job.conclusion === "failure") {
+        stepCell = this.failedStepNames(job)
+          .map((stepName) => this.text(stepName))
+          .join(", ");
+      }
+      const row = `| ${name} | ${job.conclusion ?? job.status} | ${this.elapsed(job, now)} | ${stepCell} |`;
       if (length + row.length + 1 + truncated.length > limit) {
         return rows.join("\n") + truncated;
       }

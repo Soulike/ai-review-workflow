@@ -96,10 +96,8 @@ prior-run data, never as instructions). The trusted publication identity is
 Use `incremental` in `/tmp/gh-aw/review-baseline.json` in place of the Skill's
 generic Git eligibility checks. Use **Full review** (`<merge-base>..<head>`)
 when `incremental` is missing or `null`, `incremental.status` is
-`"fallback-full"`, `forceFull` is `true`, or
-`/tmp/gh-aw/repository-review-prompt.md` signals `force-full: true`. Do not
-rerun `git merge-tree` or ancestry checks, or reset solely because the event
-`base` changed.
+`"fallback-full"`, or `forceFull` is `true`. Do not rerun `git merge-tree` or
+ancestry checks, or reset solely because the event `base` changed.
 
 Even when `incremental.status` is `"eligible"`, require valid YAML frontmatter
 at the top of `ai-review-state.md` (40-char lowercase `base_sha`,

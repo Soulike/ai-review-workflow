@@ -223,7 +223,7 @@ test("forwards raw jobs and active steps on successive ticks without mutating th
   assert.equal(ticks, 3);
 });
 
-test("waits for the synchronizer to complete and returns the final raw timing table", async (t) => {
+test("waits for the synchronizer to complete and returns the final raw timing table with failed steps", async (t) => {
   let polls = 0;
   const api = await fakeGitHub(t, (request) => {
     assert.equal(request.method, "GET");
@@ -231,17 +231,41 @@ test("waits for the synchronizer to complete and returns the final raw timing ta
     polls++;
     return {
       body: {
-        total_count: 3,
+        total_count: 5,
         jobs: [
           {
             ...runningJob,
             status: "completed",
             conclusion: "failure",
             completed_at: "2026-01-01T00:02:00Z",
+            steps: [
+              { name: "Check out", status: "completed", conclusion: "success" },
+              {
+                name: "Verify comment-memory origin",
+                status: "completed",
+                conclusion: "failure",
+              },
+            ],
+          },
+          {
+            name: "Engine / post-check",
+            status: "completed",
+            conclusion: "failure",
+            started_at: "2026-01-01T00:02:00Z",
+            completed_at: "2026-01-01T00:02:10Z",
+            steps: [],
+          },
+          {
+            name: "Prepare",
+            status: "completed",
+            conclusion: "success",
+            started_at: "2026-01-01T00:00:00Z",
+            completed_at: "2026-01-01T00:00:20Z",
           },
           {
             name: "Live observer",
             status: polls === 1 ? "in_progress" : "completed",
+            conclusion: polls === 1 ? null : "failure",
           },
           { name: "Final publisher", status: "in_progress" },
         ],
@@ -250,29 +274,55 @@ test("waits for the synchronizer to complete and returns the final raw timing ta
   });
   const progress = await monitor(t, api.url);
 
-  const text = await progress.finish();
+  const final = await progress.finish();
 
-  assert.equal(typeof text, "string");
+  assert.ok(final !== undefined);
   assert.equal(polls, 2);
   assert.equal(
-    text,
-    "| Job | Status / conclusion | Elapsed | Active step |\n" +
+    final.table,
+    "| Job | Status / conclusion | Elapsed | Step |\n" +
       "| --- | --- | --- | --- |\n" +
-      "| [Engine / analysis](https://github.com/Soulike/ai-review-workflow/actions/runs/123/job/2) | failure | 1m 0s |  |",
+      "| [Engine / analysis](https://github.com/Soulike/ai-review-workflow/actions/runs/123/job/2) | failure | 1m 0s | Verify comment-memory origin |\n" +
+      "| Engine / post-check | failure | 10s |  |\n" +
+      "| Prepare | success | 20s |  |",
   );
+  assert.deepEqual(final.failedJobs, [
+    {
+      job: "Engine / analysis",
+      steps: ["Verify comment-memory origin"],
+    },
+    {
+      job: "Engine / post-check",
+      steps: [],
+    },
+  ]);
 });
 
-test("escapes raw job and active-step names without letting them break the table", async (t) => {
+test("escapes raw job and active or failed step names without letting them break the table", async (t) => {
   const api = await fakeGitHub(t, (request) => {
     assert.equal(request.url.pathname, jobsPath);
     return {
       body: {
-        total_count: 1,
+        total_count: 2,
         jobs: [
           {
             ...runningJob,
             name: "[scan]|`*_<tag>\nnext",
             steps: [{ name: "Run | [tool] & <script>", status: "in_progress" }],
+          },
+          {
+            ...runningJob,
+            name: "Engine / fail",
+            status: "completed",
+            conclusion: "failure",
+            completed_at: "2026-01-01T00:02:00Z",
+            steps: [
+              {
+                name: "Fail | [step] & <tag>",
+                status: "completed",
+                conclusion: "failure",
+              },
+            ],
           },
         ],
       },
@@ -280,12 +330,13 @@ test("escapes raw job and active-step names without letting them break the table
   });
   const progress = await monitor(t, api.url);
 
-  const text = await progress.finish();
+  const final = await progress.finish();
 
-  assert.ok(text !== undefined);
-  assert.ok(text.includes("[\\[scan\\]\\|\\`\\*\\_&lt;tag&gt; next]("));
-  assert.ok(text.includes("Run \\| \\[tool\\] &amp; &lt;script&gt;"));
-  assert.equal(text.split("\n").length, 3);
+  assert.ok(final !== undefined);
+  assert.ok(final.table.includes("[\\[scan\\]\\|\\`\\*\\_&lt;tag&gt; next]("));
+  assert.ok(final.table.includes("Run \\| \\[tool\\] &amp; &lt;script&gt;"));
+  assert.ok(final.table.includes("Fail \\| \\[step\\] &amp; &lt;tag&gt;"));
+  assert.equal(final.table.split("\n").length, 4);
 });
 
 test("keeps live summaries and final tables below the Checks limit with visible whole-row truncation", async (t) => {
@@ -312,10 +363,10 @@ test("keeps live summaries and final tables below the Checks limit with visible 
   });
   const progress = await monitor(t, api.url);
 
-  const text = await progress.finish();
+  const final = await progress.finish();
   await progress.sync(consumer);
 
-  assert.ok(text !== undefined);
+  assert.ok(final !== undefined);
   const patch = api.requests.find((request) => request.method === "PATCH");
   assert.ok(patch && typeof patch.body === "object" && patch.body !== null);
   assert.ok("output" in patch.body);
@@ -324,7 +375,7 @@ test("keeps live summaries and final tables below the Checks limit with visible 
       patch.body.output !== null &&
       "summary" in patch.body.output,
   );
-  for (const output of [text, String(patch.body.output.summary)]) {
+  for (const output of [final.table, String(patch.body.output.summary)]) {
     assert.ok(output.length < 65_535);
     assert.ok(output.includes("Progress table truncated"));
     assert.ok(output.includes("Job 0:"));
@@ -561,9 +612,9 @@ test("warns and returns the available timing table when the synchronizer does no
     warn: (message) => warnings.push(message),
   });
 
-  const text = await progress.finish();
+  const final = await progress.finish();
 
-  assert.ok(text?.includes("Engine / analysis"));
+  assert.ok(final?.table.includes("Engine / analysis"));
   assert.ok(api.requests.length > 1);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0] ?? "", /reporting deadline.*terminal outcome/u);

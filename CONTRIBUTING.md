@@ -152,13 +152,13 @@ accepts `draft`, `closed`, `merged`, and `head-mismatch`.
 
 For `error`, forward `--error-code` (`AI_REVIEW_ERROR_CODE`) and `--error`
 (`AI_REVIEW_ERROR`, the `prepare-dispatch` `error` output). The supported codes
-are `invalid-config`, `engine`, `threat-detection`, `comment-memory`,
-`publication`, `dispatch`, `missing-search-secret`, `github-api-error`, and
-`invalid-input`. `invalid-config` also requires `--error-field`
-(`AI_REVIEW_ERROR_FIELD`) or a safe diagnostic; forward the field when known.
-The reporter preserves safe configuration diagnostics and emits fixed
-uncertainty and recovery for stage failures instead of echoing unverified
-causes. `--mode` (`AI_REVIEW_MODE`) is `incremental` or `full`; the App
+are `invalid-config`, `engine`, `dispatch`, `missing-search-secret`,
+`github-api-error`, and `invalid-input`. `invalid-config` also requires
+`--error-field` (`AI_REVIEW_ERROR_FIELD`) or a safe diagnostic; forward the
+field when known. The reporter preserves safe configuration diagnostics,
+surfaces raw failed job and step names from the final job observation on engine
+failures, and emits fixed uncertainty and recovery prose instead of echoing
+unverified causes. `--mode` (`AI_REVIEW_MODE`) is `incremental` or `full`; the App
 forwards the completed review's selected mode. `--force-full`
 (`AI_REVIEW_FORCE_FULL`) implies `full` only when true; false leaves an
 unavailable mode unknown. `--model`
@@ -307,16 +307,19 @@ When changing workflow setup, preserve these implementation constraints:
   `.github/agents` and `.claude/agents` directories from `$GITHUB_WORKSPACE`
   without modifying the `consumer` checkout.
 
-  The App verifies comment memory in a separate step so origin failures retain
-  their own Check Run diagnostic. It passes only the validated prior Git
-  baseline JSON (or its absence) to preparation, not the raw snapshot.
+  The App verifies comment memory in a separate step so origin failures surface
+  directly as a distinct failed step name in the Check Run. It passes only the
+  validated prior Git baseline JSON (or its absence) to preparation, not the
+  raw snapshot.
 
   The preparation CLI accepts `--trusted-bot-login` (or
   `AI_REVIEW_TRUSTED_BOT_LOGIN`), defaulting to `github-actions[bot]`.
   Set it to the Private GitHub App's `<app-slug>[bot]` login for App-dispatched
   reviews. It accepts `--force-full` (or `AI_REVIEW_FORCE_FULL=true`), defaulting
-  to `false`; when enabled it emits `force-full: true` on stdout and appends a
-  forced full-review section to the generated repository review prompt. The
+  to `false`; when enabled it emits `force-full: true` on stdout and records
+  `forceFull: true` with `incremental.status: "fallback-full"` in
+  `/tmp/gh-aw/review-baseline.json` without injecting control prose into
+  `/tmp/gh-aw/repository-review-prompt.md`. The
   reviewer must perform a full three-dot `merge-base..head` review and rebuild
   **review memory** fresh only after completion; preparation does not clear prior
   memory on incomplete runs. The module exposes `forceFull` in its result and
